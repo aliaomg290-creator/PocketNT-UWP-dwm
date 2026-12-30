@@ -1,0 +1,6 @@
+{
+  "name": "PocketNT",
+  "description": "Run Windows ARM64, x64, and 32-bit x86 programs on Android with PocketNT's user-mode NT kernel interface, rewritten in Kotlin and Jetpack Compose.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
