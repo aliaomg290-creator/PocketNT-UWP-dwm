@@ -7,6 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+RES_DIR = ROOT / "app/src/main/res" if (ROOT / "app/src/main/res").is_dir() else ROOT / "app/res"
 LARGEST = 3_000_000
 # How files begin that do not belong here: programs and DLLs, Windows images, registry hives, cabinets and MSIs.
 MAGIC = {b"MZ": "a Windows program", b"MSWIM\0\0\0": "a Windows image", b"WLPWM\0\0\0": "a Windows image",
@@ -28,11 +29,11 @@ for name in subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=T
 def strings(folder):
     """Name: the placeholders in it, for each text that is translated."""
     found = {}
-    for f in sorted((ROOT / "app/res" / folder).glob("strings*.xml")):
+    for f in sorted((RES_DIR / folder).glob("strings*.xml")):
         for e in ET.parse(f).getroot():
             text = "".join(e.itertext())
             if re.search(r"(?<!\\)['\"]", text):
-                bad.append(f"app/res/{folder}: {e.get('name')} has a quote without a backslash")
+                bad.append(f"{RES_DIR.relative_to(ROOT)}/{folder}: {e.get('name')} has a quote without a backslash")
             if e.get("translatable") != "false":
                 found[e.get("name")] = sorted(re.findall(r"%\d+\$[a-z]|%%|%[a-z]", text))
     return found
@@ -50,13 +51,13 @@ def compare(where, texts, english, whole=True):
 
 
 english = strings("values")
-languages = [d.name for d in sorted((ROOT / "app/res").glob("values-*")) if (d / "strings.xml").exists()]
+languages = [d.name for d in sorted(RES_DIR.glob("values-*")) if (d / "strings.xml").exists()]
 for d in languages:
     # Android shows the English text where a language has none, so a new text need not wait for all of them.
-    compare(f"app/res/{d}", strings(d), english, whole=d == "values-b+zh+Hans")
-offered = len(re.findall("<locale ", (ROOT / "app/res/xml/locales_config.xml").read_text()))
+    compare(f"{RES_DIR.relative_to(ROOT)}/{d}", strings(d), english, whole=d == "values-b+zh+Hans")
+offered = len(re.findall("<locale ", (RES_DIR / "xml/locales_config.xml").read_text()))
 if offered != len(languages) + 1:
-    bad.append(f"locales_config.xml has {offered} languages, app/res {len(languages) + 1}")
+    bad.append(f"locales_config.xml has {offered} languages, {RES_DIR.relative_to(ROOT)} {len(languages) + 1}")
 menu = shell_texts(ROOT / "shell/texts/en.inc")
 for f in sorted((ROOT / "shell/texts").glob("*.inc")):
     compare(f"shell/texts/{f.name}", shell_texts(f), menu)

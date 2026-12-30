@@ -23,6 +23,8 @@ cp "$ROOT/build/android/pocketnt" "$JNILIBS/libpocketnt.so"
 cp "$ROOT/build/android/pntgpu" "$JNILIBS/libpntgpu.so"
 cp "$ROOT/build/android/pntsound" "$JNILIBS/libpntsound.so"
 cp "$ROOT/build/android/pntsetup" "$JNILIBS/libpntsetup.so"
+[[ -f "$ROOT/build/android/pntvk" ]] && cp "$ROOT/build/android/pntvk" "$JNILIBS/libpntvk.so"
+[[ -f "$ROOT/build/android/pntgl" ]] && cp "$ROOT/build/android/pntgl" "$JNILIBS/libpntgl.so"
 
 # Strip debug symbols if llvm-strip is available
 NDK="${ANDROID_NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
@@ -30,7 +32,7 @@ STRIP="$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null | head 
 [[ -n "$STRIP" ]] && "$STRIP" --strip-debug "$JNILIBS"/*.so
 
 # Copy guest DLLs and shell to assets
-for f in pntshell.exe pnt{d3d,audio,sxs,ui,gl}{,64,32}.dll; do
+for f in pntshell.exe pnt{d3d,audio,sxs,ui,gl,vk,winrt}{,64,32}.dll; do
   [[ -f "$ROOT/build/guest/$f" ]] && cp "$ROOT/build/guest/$f" "$ASSETS/"
 done
 

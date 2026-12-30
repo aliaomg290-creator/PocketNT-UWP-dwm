@@ -61,10 +61,12 @@
 #include "../log.hpp"
 #include "../oldlinux.hpp"
 #include "../nls.hpp"
+#include "../nt/appx.hpp"
 #include "../nt/nsi.hpp"
 #include "../nt/pad.hpp"
 #include "../nt/power.hpp"
 #include "draw.hpp"
+#include "dwm_compositor.hpp"
 #include "window.hpp"
 
 namespace pn::win32k {
@@ -235,11 +237,16 @@ void copy_window(Window* w, const Rect& r0) {
 // colours are multiplied by alpha.
 void show_glass(Window* w, const Rect& r0) {
     const Rect wr = w->rect();
+    const u32* bg = g_to.view ? nullptr : reinterpret_cast<const u32*>(display().background);
     for (const Rect& s : glass_region(w)) {
         Rect r = intersect(intersect(r0, s), Rect{wr.left, wr.top, wr.left + w->surf_w, wr.top + w->surf_h});
         if (r.empty()) continue;
-        Painter p(frame_pixels(), g_to.w, g_to.h, r);
-        draw_glass(p, w);
+        if (dwm_enabled()) {
+            dwm_compose_backdrop(frame_pixels(), g_to.w, g_to.w, g_to.h, bg, w, r);
+        } else {
+            Painter p(frame_pixels(), g_to.w, g_to.h, r);
+            draw_glass(p, w);
+        }
         r = intersect(r, w->client());
         for (i32 y = r.top; y < r.bottom; ++y) {
             const u32* from = w->surf + size_t(y - wr.top) * w->surf_w - wr.left;
@@ -386,7 +393,13 @@ Rect visible_frame(Window* w) {
 void opaque_window(Window* w, const Rect& r) {
     copy_window(w, r);
     show_glass(w, r);
+    if (!w->glass && (w->backdrop_type >= 2 || w->blur_behind) && dwm_enabled()) {
+        const u32* bg = g_to.view ? nullptr : reinterpret_cast<const u32*>(display().background);
+        const Rect cl = intersect(r, w->client());
+        if (!cl.empty()) dwm_compose_backdrop(frame_pixels(), g_to.w, g_to.w, g_to.h, bg, w, cl);
+    }
     if (w->overlays) lay_over(w, r);
+    dwm_compose_thumbnails(frame_pixels(), g_to.w, g_to.h, w, r);
 }
 
 // Beside a maximized window: each row goes on in the colour that the window ends with.
@@ -416,10 +429,39 @@ float frame_distance(const Rect& b, int x, int y, int radius) {
 }
 
 void compose_frame(Window* w, const Rect& b, const Rect& clip) {
-    const int radius = dp(8), drop = dp(5), reach = dp(20);
-    const u32 line = w->nc_active ? 0x737373 : 0xA8A8A8;
+    const int radius = dwm_corner_radius(w), drop = dp(5), reach = dp(20);
+    u32 line = 0;
+    const bool has_border = dwm_border_color(w, line);
     const int strength = w->nc_active ? 66 : 35;
     const Rect body = intersect(b, clip);
+    if (radius <= 0) {
+        if (!body.empty()) {
+            opaque_window(w, body);
+            if (has_border) {
+                for (int y = body.top; y < body.bottom; ++y) {
+                    u32* row = frame_pixels() + size_t(y) * g_to.w;
+                    if (y == b.top || y == b.bottom - 1) {
+                        std::fill(row + body.left, row + body.right, line);
+                    } else {
+                        if (body.left <= b.left && b.left < body.right) row[b.left] = line;
+                        if (body.left <= b.right - 1 && b.right - 1 < body.right) row[b.right - 1] = line;
+                    }
+                }
+            }
+        }
+        for (int y = clip.top; y < clip.bottom; ++y) {
+            u32* row = frame_pixels() + size_t(y) * g_to.w;
+            for (int x = clip.left; x < clip.right; ++x) {
+                if (x >= b.left && x < b.right && y >= b.top && y < b.bottom) {
+                    x = std::min(clip.right, b.right) - 1;
+                    continue;
+                }
+                float fade = std::clamp(1.f - frame_distance(b, x, y - drop, 0) / reach, 0.f, 1.f);
+                row[x] = mix(0, row[x], u32(strength * fade * fade));
+            }
+        }
+        return;
+    }
     const Rect center{b.left + radius, b.top + radius, b.right - radius, b.bottom - radius};
     if (!body.empty() && body.top >= center.top && body.bottom <= center.bottom &&
         clip.left > b.left && clip.right < b.right) {
@@ -451,7 +493,7 @@ void compose_frame(Window* w, const Rect& b, const Rect& clip) {
             bool inside = x >= b.left && x < b.right && y >= b.top && y < b.bottom;
             bool corner = inside && !middle && (x < center.left || x >= center.right);
             if (inside && !corner) {
-                if (x == b.left || x == b.right - 1 || y == b.top || y == b.bottom - 1) row[x] = line;
+                if (has_border && (x == b.left || x == b.right - 1 || y == b.top || y == b.bottom - 1)) row[x] = line;
                 continue;
             }
             u32 back = corner ? corners[at++] : row[x];
@@ -462,7 +504,7 @@ void compose_frame(Window* w, const Rect& b, const Rect& clip) {
                 continue;
             }
             float d = frame_distance(b, x, y, radius);
-            u32 edge = mix(line, back, u32(255 * std::clamp(0.5f - d, 0.f, 1.f)));
+            u32 edge = has_border ? mix(line, back, u32(255 * std::clamp(0.5f - d, 0.f, 1.f))) : row[x];
             row[x] = mix(row[x], edge, u32(255 * std::clamp(-0.5f - d, 0.f, 1.f)));
         }
     }
@@ -490,19 +532,28 @@ bool awaits_picture(Window* w) {
 
 void compose(const Rect& dirty) {
     Rects left{dirty};
-    struct Later { Window* w; Rects r; Rect frame; };
+    struct Later { Window* w; Rects r; Rect frame; Rect anim_rect; u8 anim_alpha = 255; bool animating = false; };
     std::vector<Later> later;
+    const u64 now = now_ms();
     if (ready()) {
         for (Window* w = desktop()->first_child(); w && !left.empty(); w = w->next()) {
-            if (!w->visible() || !w->surf || w->destroying || view_of(w) != g_to.view) continue;
+            if (!w->visible() || !w->surf || w->destroying || w->cloaked || view_of(w) != g_to.view) continue;
             if (w->layered && !(w->layered & 8)) continue;  // not told how to look yet
             if (awaits_picture(w)) continue;
+            Rect anim_r{};
+            u8 anim_a = 255;
+            if (!g_to.view && dwm_window_visual_rect(w, now, anim_r, anim_a)) {
+                Rects area = intersect_with(left, anim_r);
+                if (!area.empty()) later.push_back({w, std::move(area), {}, anim_r, anim_a, true});
+                continue;
+            }
             if (Rect b = visible_frame(w); !b.empty()) {
                 Rects area = intersect_with(left, shadow_bounds(b));
                 if (area.empty()) continue;
                 later.push_back({w, std::move(area), b});
                 // Leave the background available beneath the corners and shadow.
-                subtract(left, Rect{b.left, b.top + dp(8), b.right, b.bottom - dp(8)});
+                const i32 inset_y = std::max(1, dwm_corner_radius(w));
+                if (b.height() > inset_y * 2) subtract(left, Rect{b.left, b.top + inset_y, b.right, b.bottom - inset_y});
                 continue;
             }
             if (!w->layered && !see_through(w) && !g_to.view)
@@ -534,6 +585,13 @@ void compose(const Rect& dirty) {
         }
     for (size_t i = later.size(); i-- > 0;)
         for (const Rect& r : later[i].r) {
+            if (later[i].animating) {
+                dwm_compose_animated_window(frame_pixels(), g_to.w, g_to.h, bg, later[i].w, later[i].anim_rect,
+                                            later[i].anim_alpha, r);
+                if (later[i].w->overlays) lay_over(later[i].w, r);
+                dwm_compose_thumbnails(frame_pixels(), g_to.w, g_to.h, later[i].w, r);
+                continue;
+            }
             if (!later[i].frame.empty()) {
                 compose_frame(later[i].w, later[i].frame, r);
                 continue;
@@ -544,6 +602,7 @@ void compose(const Rect& dirty) {
             }
             if (!visuals_alone(later[i].w)) blend_window(later[i].w, r);
             if (later[i].w->overlays) lay_over(later[i].w, r);
+            dwm_compose_thumbnails(frame_pixels(), g_to.w, g_to.h, later[i].w, r);
         }
     if (ready()) draw_caret(frame_pixels(), g_to.w, g_to.h, dirty);
 }
@@ -912,9 +971,12 @@ i64 now_us() {
         bool seen_by_nobody = false, desktop_held = false, held = false;  // held: by a display that still copies
         u64 blank = 0;  // for how many milliseconds nothing is to be drawn
         DrawnCaret* drawn = nullptr;  // on the desktop
+        bool animating = false;
         {
             UserGuard g;
             arrange(all);
+            u64 anim_next = 0;
+            animating = dwm_advance_animations(now_ms(), anim_next);
             if (g_waits && now_ms() >= g_waits) g_waits = 0, damage(Rect{0, 0, screen_w(), screen_h()});
             // A window is about to paint itself for its new size, or after it has scrolled.
             if (const u64 now = now_ms(); now < display().not_before) {
@@ -992,6 +1054,7 @@ i64 now_us() {
             h->height = static_cast<u32>(g_h);
             h->stride = static_cast<u32>(g_w * 4);
             h->frames.fetch_add(1, std::memory_order_release);
+            dwm_frame_presented();
             // Not to one that does not know the frame's size yet.
             for (auto& c : all)
                 if (c->known && !c->view && !c->fresh) say(*c, changed(*c, dirty));
@@ -1033,6 +1096,7 @@ i64 now_us() {
             last_reap = t;
             ke::reap_dead();
             power_reap();
+            plm_tick_deadlines();
             bool again = false;
             if (ready()) {
                 UserGuard g;
@@ -1126,7 +1190,7 @@ i64 now_us() {
         // At most about 120 frames a second. What composing took is part of the time, but programs always get a moment to draw.
         if (!dirty.empty()) ::usleep(static_cast<useconds_t>(std::clamp<i64>(8000 - (now_us() - began), 1000, 8000)));
         else if (held) ::usleep(1000);  // not at once again for each thing that a program draws
-        const u64 most = display().theme == 2 || display().services == 2 || logon > 0 || scheduler > 0 || manager > 0 || present > 0 ? 10 : unwritten && path ? 50 : asleep ? 1000 : 250;
+        const u64 most = animating ? 8 : display().theme == 2 || display().services == 2 || logon > 0 || scheduler > 0 || manager > 0 || present > 0 ? 10 : unwritten && path ? 50 : asleep ? 1000 : 250;
         ev->wait(seen, blank ? std::min(blank, most) : most);
     }
 }

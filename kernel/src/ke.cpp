@@ -467,6 +467,7 @@ void attach(u64 parent_pid) {
     c->host_pid = getpid();
     c->parent = parent_pid;
     c->token = token_state(process_token().get());
+    c->ac_slot = process_token()->ac_slot;
     me.process = c;
     adopt(c, process_ref());
 }
@@ -630,6 +631,7 @@ bool encode_object(const std::shared_ptr<Object>& o, SpecHandle& h, std::vector<
         case ObjType::Token: {
             h.kind = 4;
             h.size = token_state(o.get());
+            h.sec = static_cast<Token*>(o.get())->ac_slot;
             return true;
         }
         case ObjType::Key:
@@ -724,7 +726,7 @@ std::shared_ptr<Object> decode_object(const SpecHandle& h, std::vector<int>& fds
             if (s->image) read_image_info(s->fd, s->img);
             return s;
         }
-        case 4: return make_token(h.size);
+        case 4: return make_token(h.size, h.sec);
         case 5: return open_key_path(h.nt_path);
         case 6: {
             Guard g;

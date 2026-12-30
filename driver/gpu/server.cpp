@@ -2836,6 +2836,64 @@ void run(const Command* c) {
     case Op::GenerateMips:
         if (View* v = g_views.get(as<ObjectCmd>(c).id)) generate_mips(*v);
         break;
+    case Op::Composite: {
+        auto& k = as<CompositeCmd>(c);
+        Image* dst = g_images.get(k.dst_image);
+        if (!dst || !k.dst_w || !k.dst_h) break;
+        outside();
+        if (k.flags & 1) {
+            VkClearColorValue cc{{
+                float((k.tint_argb >> 16) & 0xFF) / 255.f,
+                float((k.tint_argb >> 8) & 0xFF) / 255.f,
+                float(k.tint_argb & 0xFF) / 255.f,
+                float((k.tint_argb >> 24) & 0xFF) / 255.f,
+            }};
+            VkImageSubresourceRange rng{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(g_cmd, dst->image, VK_IMAGE_LAYOUT_GENERAL, &cc, 1, &rng);
+            barrier();
+        }
+        if (Image* src = g_images.get(k.src_image); src && k.src_w && k.src_h) {
+            VkImage from = src->image;
+            u32 from_layer = 0;
+            if (src->is.samples > 1) {
+                if (Image* flat = resolve_target(*src)) {
+                    VkImageResolve rq{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {src->width(0), src->height(0), 1}};
+                    vkCmdResolveImage(g_cmd, from, VK_IMAGE_LAYOUT_GENERAL, flat->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rq);
+                    barrier();
+                    from = flat->image;
+                }
+            }
+            VkImageBlit b{};
+            b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, from_layer, 1};
+            b.srcOffsets[0] = {int(k.src_x), int(k.src_y), 0};
+            b.srcOffsets[1] = {int(std::min(src->width(0), k.src_x + k.src_w)), int(std::min(src->height(0), k.src_y + k.src_h)), 1};
+            b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            b.dstOffsets[0] = {int(k.dst_x), int(k.dst_y), 0};
+            b.dstOffsets[1] = {int(std::min(dst->width(0), k.dst_x + k.dst_w)), int(std::min(dst->height(0), k.dst_y + k.dst_h)), 1};
+            vkCmdBlitImage(g_cmd, from, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_LINEAR);
+            barrier();
+            if ((k.flags & 2) && k.blur_radius > 0 && src->width(0) >= 4 && src->height(0) >= 4) {
+                if (Image* scratch = resolve_target(*dst)) {
+                    VkImageBlit down{};
+                    down.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                    down.srcOffsets[0] = b.dstOffsets[0];
+                    down.srcOffsets[1] = b.dstOffsets[1];
+                    down.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                    down.dstOffsets[0] = {0, 0, 0};
+                    down.dstOffsets[1] = {std::max(1, int(k.dst_w / 4)), std::max(1, int(k.dst_h / 4)), 1};
+                    vkCmdBlitImage(g_cmd, dst->image, VK_IMAGE_LAYOUT_GENERAL, scratch->image, VK_IMAGE_LAYOUT_GENERAL, 1, &down, VK_FILTER_LINEAR);
+                    barrier();
+                    VkImageBlit up = down;
+                    std::swap(up.srcOffsets[0], up.dstOffsets[0]);
+                    std::swap(up.srcOffsets[1], up.dstOffsets[1]);
+                    vkCmdBlitImage(g_cmd, scratch->image, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &up, VK_FILTER_LINEAR);
+                    barrier();
+                }
+            }
+        }
+        g_dirty = true;
+        break;
+    }
 
     case Op::VertexBuffers: {
         auto& k = as<VertexBuffersCmd>(c);

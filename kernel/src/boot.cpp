@@ -27,6 +27,7 @@
 #include "ke.hpp"
 #include "log.hpp"
 #include "nt/accounts.hpp"
+#include "nt/appx.hpp"
 #include "nt/disc.hpp"
 #include "timezone.hpp"
 #include "nt/token.hpp"
@@ -626,7 +627,7 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     auto& as = AddressSpace::get();
     auto& proc = process();
     proc.pid = static_cast<u64>(getpid()) * 8;
-    if (spec.child) set_process_token(spec.token);
+    if (spec.child) set_process_token(spec.token, spec.ac_slot);
     proc.session = process_token()->session;
     ke::attach(spec.parent_pid);
     PN_INFO("[boot] pid %llu session %u", (unsigned long long)proc.pid, proc.session);
@@ -942,6 +943,8 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     g_wow_up = g_wow;
     ensure_namespace();
     ke::start();
+    if (const u32 ac = process_token()->ac_slot; ac != 0)
+        plm_register_process(static_cast<u32>(proc.pid), getpid(), ac);
     if (spec.child) {
         child_report_ready(p, pp, th->tid);
         child_wait_resume();

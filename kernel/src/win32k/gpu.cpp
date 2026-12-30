@@ -142,6 +142,32 @@ NTSTATUS gpu_escape(Escape& e) {
         if (end_100ns > start_100ns) gpu_stats_add_time(current_pid(), 0, end_100ns - start_100ns);
         return s;
     }
+    case Escape::Composite: {
+        std::lock_guard lk(g_mu);
+        if (!e.p || g_header->lost) return st::UNSUCCESSFUL;
+        const auto* cmd = reinterpret_cast<const CompositeCmd*>(e.p);
+        const u32 bytes = cmd->size;
+        if (bytes != sizeof(CompositeCmd) || (bytes & 7)) return st::INVALID_PARAMETER;
+        u32 head = __atomic_load_n(&g_header->head, __ATOMIC_ACQUIRE);
+        const u32 tail = __atomic_load_n(&g_header->tail, __ATOMIC_ACQUIRE);
+        const u32 serial = __atomic_add_fetch(&g_header->submitted, 1, __ATOMIC_SEQ_CST);
+        const u32 total = bytes + static_cast<u32>(sizeof(FlushCmd));
+        if (head - tail + total > kRingSize) return st::DEVICE_BUSY;
+        u8* ring = reinterpret_cast<u8*>(g_ring_at + kHeader);
+        auto emit = [&](const void* src, u32 sz) {
+            const u32 pos = head & (kRingSize - 1);
+            const u32 first = std::min(sz, kRingSize - pos);
+            std::memcpy(ring + pos, src, first);
+            if (first < sz) std::memcpy(ring, static_cast<const u8*>(src) + first, sz - first);
+            head += sz;
+        };
+        emit(cmd, bytes);
+        FlushCmd flush_cmd{{Op::Flush, sizeof(FlushCmd)}, serial, 0};
+        emit(&flush_cmd, sizeof flush_cmd);
+        __atomic_store_n(&g_header->head, head, __ATOMIC_RELEASE);
+        syscall(SYS_futex, &g_header->sleeping, FUTEX_WAKE, 1, nullptr, nullptr, 0);
+        return st::SUCCESS;
+    }
     }
     return st::INVALID_PARAMETER;
 }

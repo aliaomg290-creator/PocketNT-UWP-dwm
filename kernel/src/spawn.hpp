@@ -50,6 +50,7 @@ struct BootSpec {
     bool child = false;
     u64 parent_pid = 0;
     u64 token = 0;  // token_state()
+    u32 ac_slot = 0;  // AppContainer / package record slot in SLOT_APPX
     u64 protection = 0;  // PS_PROTECTION: what the service manager started it as. Services ask; nothing is kept from others.
     int cursor_x = -1, cursor_y = -1;
     u16 attr = 7;

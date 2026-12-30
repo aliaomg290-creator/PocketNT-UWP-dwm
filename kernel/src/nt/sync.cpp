@@ -13,6 +13,7 @@
 #include "../vm.hpp"
 #include "alpc.hpp"
 #include "afd.hpp"
+#include "appx.hpp"
 #include "token.hpp"
 #include "../win32k/session.hpp"
 #include "accounts.hpp"
@@ -59,6 +60,30 @@ static NTSTATUS resolve_named_objects(std::u16string& path) {
         if (!link || link->type != ObjType::SymbolicLink) return st::OBJECT_PATH_NOT_FOUND;
         path.replace(0, length, static_cast<SymbolicLink*>(link.get())->target);
         numbered = part == u"SESSION";
+    }
+    if (const u32 ac = effective_token()->ac_slot; ac != 0) {
+        const std::u16string resolved_up = upcase(path);
+        constexpr std::u16string_view bno0 = u"\\BASENAMEDOBJECTS\\";
+        constexpr std::u16string_view bno1 = u"\\SESSIONS\\1\\BASENAMEDOBJECTS\\";
+        constexpr std::u16string_view bno_s0 = u"\\SESSIONS\\0\\BASENAMEDOBJECTS\\";
+        size_t leaf_at = std::u16string::npos;
+        if (resolved_up.starts_with(bno1)) leaf_at = bno1.size();
+        else if (resolved_up.starts_with(bno0)) leaf_at = bno0.size();
+        else if (resolved_up.starts_with(bno_s0)) leaf_at = bno_s0.size();
+        if (leaf_at != std::u16string::npos && leaf_at < path.size()) {
+            const std::u16string leaf_up = resolved_up.substr(leaf_at);
+            const bool system_ev = leaf_up.starts_with(u"SVCCTRLSTARTEVENT_") ||
+                                   leaf_up == u"TERMSRVREADYEVENT" ||
+                                   leaf_up == u"SC_AUTOSTARTCOMPLETE";
+            if (!system_ev) {
+                const std::u16string sid = appx_slot_sid_string(ac);
+                if (!sid.empty()) {
+                    const std::u16string dir = u"\\Sessions\\1\\AppContainerNamedObjects\\" + sid;
+                    ke::add_directory(dir);
+                    path = dir + u"\\" + path.substr(leaf_at);
+                }
+            }
+        }
     }
     return st::SUCCESS;
 }

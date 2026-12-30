@@ -7,6 +7,7 @@
 #include "packages.hpp"
 #include "programs.hpp"
 #include "taskbar.hpp"
+#include "uwp.hpp"
 #include "viewer.hpp"
 #include "wallpaper.hpp"
 
@@ -335,6 +336,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR line, int) {
     if (args && count == 3 && !wcscmp(args[1], L"view")) return viewer::run(args[2]);
     if (args && count == 3 && !wcscmp(args[1], L"background")) return files::background(args[2]);
     if (args && count == 3 && !wcscmp(args[1], L"settings")) return files::settings(args[2]);
+    if (args && count >= 3 && !wcscmp(args[1], L"uwp")) return uwp::run_command(count, args);
     // One shell per session: a second one's desktop would lie on top of all windows. Held until this process ends.
     CreateMutexW(nullptr, TRUE, L"Local\\PocketNT.Shell");
     const bool first = GetLastError() != ERROR_ALREADY_EXISTS;

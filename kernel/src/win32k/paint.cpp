@@ -6,6 +6,7 @@
 #include "../log.hpp"
 #include "../syscall.hpp"
 #include "draw.hpp"
+#include "dwm_compositor.hpp"
 #include "window.hpp"
 
 namespace pn::win32k {
@@ -179,7 +180,7 @@ static void caption_glyph(Painter& p, const Rect& b, int kind, u32 px, bool opti
 
 // The buttons at the end of the caption, y0 being its top and x1 its right end. Returns where they begin.
 static i32 caption_buttons(Painter& p, Window* w, i32 x1, i32 y0, i32 height, bool optical_center = false) {
-    u32 style = w->style(), ex = w->exstyle(), ink = !w->nc_active ? 0x808080 : w->dark ? 0xFFFFFF : 0x000000;
+    u32 style = w->style(), ex = w->exstyle(), ink = dwm_text_color(w);
     const u32 faint = w->dark ? 0x5A5A5A : 0xC0C0C0;
     if (!(style & WS_SYSMENU)) return x1;
     i32 bx = x1, bw = (style & WS_MINIMIZE) || (ex & WS_EX_TOOLWINDOW) ? dp(28) : dp(46);
@@ -269,8 +270,11 @@ void draw_frame(Window* w) {
     if (style & WS_MINIMIZE) {
         frame(1, 0xAAAAAA);
     } else if ((style & (WS_THICKFRAME | WS_DLGFRAME | WS_BORDER)) || (ex & WS_EX_DLGMODALFRAME)) {
-        // A one-pixel outline in the accent colour or grey, the rest of the frame face colour.
-        frame(1, to_pixel(top ? (active ? sys_color(13) : 0xAAAAAA) : sys_color(6)));
+        // A one-pixel outline in the accent/custom border colour or grey, the rest of the frame face colour.
+        u32 custom_border = 0;
+        const bool has_custom = w->border_color != 0xFFFFFFFFu && dwm_border_color(w, custom_border);
+        const u32 outline = w->border_color == 0xFFFFFFFEu ? face : has_custom ? custom_border : to_pixel(top ? (active ? sys_color(13) : 0xAAAAAA) : sys_color(6));
+        frame(1, outline);
         i32 rest = frame_width(w) - 1;
         if (rest > 0) frame(rest, face);
     }
@@ -281,10 +285,12 @@ void draw_frame(Window* w) {
         const i32 cap_top = floating ? r.top + 1 : y0;
         Rect cap{x0, cap_top, x1, (style & WS_MINIMIZE) ? y1 : y0 + dp(23)};
         bool small = (ex & WS_EX_TOOLWINDOW) != 0;
-        p.fill(cap, w->dark ? (active ? 0x202020 : 0x2B2B2B) : floating ? (active ? 0xF3F4F6 : 0xF7F7F7) : 0xFFFFFF);
+        const u32 cap_bg = (w->caption_color != 0xFFFFFFFFu && w->caption_color != 0xFFFFFFFEu) ? dwm_caption_color(w)
+                           : (w->dark ? (active ? 0x202020 : 0x2B2B2B) : floating ? (active ? 0xF3F4F6 : 0xF7F7F7) : 0xFFFFFF);
+        p.fill(cap, cap_bg);
         const i32 content_y = y0 - (y0 - cap_top + 1) / 2;
         i32 bx = x1, tx = x0 + dp(8);
-        u32 ink = !active ? 0x808080 : w->dark ? 0xFFFFFF : 0x000000;
+        u32 ink = dwm_text_color(w);
         if (style & WS_SYSMENU) {
             if (!small && !(ex & WS_EX_DLGMODALFRAME)) {
                 u64 icon = w->icon_small ? w->icon_small : w->icon ? w->icon : w->cls->icon_small ? w->cls->icon_small : w->cls->icon;

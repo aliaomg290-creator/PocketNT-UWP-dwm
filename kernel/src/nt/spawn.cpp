@@ -356,6 +356,7 @@ NTSYS(NtCreateUserProcess) {
     spec.child = true;
     spec.parent_pid = process().pid;
     spec.token = token_state(token ? token.get() : process_token().get());
+    spec.ac_slot = static_cast<Token*>(token ? token.get() : process_token().get())->ac_slot;
     if (pflags & 0x40) spec.protection = protection;  // PROCESS_CREATE_FLAGS_PROTECTED_PROCESS
     spec.image = image_nt.rfind(u"\\??\\", 0) == 0 ? image_nt.substr(4) : image_nt;
     spec.cmdline = ustr(pp, kCmdLine, normalized);

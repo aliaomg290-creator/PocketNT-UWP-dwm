@@ -7,6 +7,7 @@
 #include "../boot.hpp"
 #include "../log.hpp"
 #include "../nls.hpp"
+#include "../nt/appx.hpp"
 #include "../syscall.hpp"
 #include "../vm.hpp"
 #include "gpu.hpp"
@@ -142,6 +143,7 @@ void process_gone(u32 pid) {
     cursors_gone(pid);
     accels_gone(pid);
     mode_gone(pid);
+    plm_unregister_process(pid);
 }
 
 // Programs read the foreground window from shared memory.

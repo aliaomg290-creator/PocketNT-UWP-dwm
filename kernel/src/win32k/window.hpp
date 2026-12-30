@@ -94,6 +94,22 @@ struct Window {
     // left it transparent. Negative: everywhere.
     bool glass = false;
     Rect glass_margins;
+    // DwmSetWindowAttribute / DwmEnableBlurBehindWindow / DWM compositor animation state.
+    u32 backdrop_type = 0;         // DWM_SYSTEMBACKDROP_TYPE (0=Auto, 1=None, 2=Mica, 3=Acrylic, 4=Tabbed)
+    u32 corner_preference = 0;     // DWM_WINDOW_CORNER_PREFERENCE (0=Default, 1=DoNotRound, 2=Round, 3=RoundSmall)
+    u32 border_color = 0xFFFFFFFFu;
+    u32 caption_color = 0xFFFFFFFFu;
+    u32 text_color = 0xFFFFFFFFu;
+    u32 cloaked = 0;               // DWM_CLOAKED_* flags (non-zero hides window from composition)
+    u32 nc_policy = 0;             // DWMNCRENDERINGPOLICY (0=UseWindowStyle, 1=Disabled, 2=Enabled)
+    bool transitions_disabled = false;
+    bool blur_behind = false;
+    u32 blur_flags = 0;
+    svector<Rect> blur_rgn;
+    u8 anim_kind = 0;              // 0=none, 1=open, 2=close, 3=minimize, 4=restore
+    u64 anim_start_ms = 0;
+    u32 anim_duration_ms = 160;
+    Rect anim_from{};
     u64 menu = 0;              // HMENU of a top-level window
     u64 sysmenu = 0;           // its copy of the system menu, once asked for
     bool has_sysmenu = false;  // it was made with WS_SYSMENU: the menu stays when the style goes, and says whether it can be closed

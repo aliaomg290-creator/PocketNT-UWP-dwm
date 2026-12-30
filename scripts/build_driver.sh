@@ -44,6 +44,12 @@ zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -fm
     -o build/guest/pntui$to.dll driver/ui/tracker.cpp driver/ui/pntui.def
 rm -f build/guest/pntui$to.lib build/guest/pntui$to.pdb
 echo "[driver] build/guest/pntui$to.dll"
+# pntwinrt.dll, the WinRT / UWP host runtime (HSTRING, Ro*, Package, ApplicationData, CoreApplication PLM, CoreWindow, SwapChainPanel).
+zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -fms-extensions -shared \
+    -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type \
+    -o build/guest/pntwinrt$to.dll driver/winrt/*.cpp driver/winrt/pntwinrt.def -lole32 -luser32 -ladvapi32 -lshell32 -ld3d11 -ldxgi
+rm -f build/guest/pntwinrt$to.lib build/guest/pntwinrt$to.pdb
+echo "[driver] build/guest/pntwinrt$to.dll"
 }
 build aarch64 "" & a=$!
 build x86_64 64 & b=$!

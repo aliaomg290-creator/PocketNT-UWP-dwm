@@ -30,6 +30,7 @@
 #include "disc.hpp"
 #include "afd.hpp"
 #include "alpc.hpp"
+#include "appx.hpp"
 #include "condrv.hpp"
 #include "android.hpp"
 #include "mount.hpp"
@@ -264,6 +265,7 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
             if (!pad_open(rp.device, *f)) return st::OBJECT_NAME_NOT_FOUND;
         }
         else if (d == u"PNTANDROID") f = make_fd_file(-1, false, Device::Android);
+        else if (d == u"PNTUWP") f = make_fd_file(-1, false, Device::Uwp);
         else if (d == u"MMCSS\\MMTHREAD" || d == u"MMCSS\\TASKINDEX")
             opened = mmcss_open(*(f = make_fd_file(-1, false, Device::Mmcss)), d == u"MMCSS\\MMTHREAD", ea, ea_len);
         else if (d == u"NSI") attach_endpoint(*(f = make_fd_file(-1, false, Device::Nsi)), -1);
@@ -294,6 +296,10 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
     if (on_disc(rp.host) && !drive && ((access & 0x50010106) || (exists ? disposition != FILE_OPEN && disposition != FILE_OPEN_IF && disposition != FILE_CREATE
                                                                : disposition != FILE_OPEN && disposition != FILE_OVERWRITE)))
         return 0xC00000A2;  // STATUS_MEDIA_WRITE_PROTECTED
+    if (const u32 ac = effective_token()->ac_slot; ac != 0 && !drive) {
+        const NTSTATUS sandbox = appx_check_file_access(ac, rp.host, access, disposition, options);
+        if (!nt_success(sandbox)) return sandbox;
+    }
     if (exists) {
         if (disposition == FILE_CREATE) return st::OBJECT_NAME_COLLISION;
         if (to_dir && (options & FILE_NON_DIRECTORY_FILE) && !drive) {
@@ -896,6 +902,14 @@ NTSYS(NtSetInformationFile) {
             ResolvedPath rp;
             s = resolve_nt_path(name, rp);
             if (!nt_success(s)) return s;
+            if (const u32 ac = effective_token()->ac_slot; ac != 0) {
+                if (!f->host_path.empty()) {
+                    const NTSTATUS src_ok = appx_check_file_access(ac, f->host_path, 0x10000u, 1, 0);
+                    if (!nt_success(src_ok)) return src_ok;
+                }
+                const NTSTATUS dst_ok = appx_check_file_access(ac, rp.host, 0x40000000u, 2, 0);
+                if (!nt_success(dst_ok)) return dst_ok;
+            }
             // The file itself is not in the way of its own name in another case. The new name is spelled as it is asked for.
             while (name.ends_with(u'\\')) name.pop_back();
             const std::u16string asked = name.substr(name.find_last_of(u"\\/") + 1);
@@ -1250,6 +1264,10 @@ NTSYS(NtDeleteFile) {
     ResolvedPath rp;
     s = resolve_nt_path(path, rp);
     if (!nt_success(s)) return s;
+    if (const u32 ac = effective_token()->ac_slot; ac != 0) {
+        const NTSTATUS sandbox = appx_check_file_access(ac, rp.host, 0x10000u, 1, FILE_DELETE_ON_CLOSE);
+        if (!nt_success(sandbox)) return sandbox;
+    }
     if (!rp.exists && !rp.link) return st::OBJECT_NAME_NOT_FOUND;
     journal(rp.host, kDeleted);
     if (unlink(rp.host.c_str()) != 0 && rmdir(rp.host.c_str()) != 0) return errno_status(errno);
@@ -1349,6 +1367,12 @@ NTSYS(NtDeviceIoControlFile) {
     if (f->dev == Device::Android) {
         s = android_ioctl(c.arg32(5), c.arg(6), c.arg32(7));
         complete_io(c, c.arg(1), c.arg(4), s, 0);
+        return s;
+    }
+    if (f->dev == Device::Uwp) {
+        u64 info = 0;
+        s = uwp_ioctl(c, f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9), info);
+        if (s != st::PENDING) complete_io(c, c.arg(1), c.arg(4), s, info);
         return s;
     }
     if (f->dev == Device::Mmcss) {

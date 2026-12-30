@@ -1165,6 +1165,16 @@ static void fix_tracker(RegNode& n) {
     }
 }
 
+static void fix_winrt(RegNode& n) {
+    for (auto& v : n.values) {
+        if (upcase(v.name) != u"DLLPATH") continue;
+        std::u16string path(reinterpret_cast<const char16_t*>(v.data.data()), v.data.size() / 2);
+        path = path.substr(0, path.rfind(u'\\') + 1) + u"pntwinrt.dll" + u'\0';
+        auto* p = reinterpret_cast<const u8*>(path.data());
+        v.data.assign(p, p + path.size() * 2);
+    }
+}
+
 // The devices that there are (nt/devices.cpp): their keys, and those of their drivers. Not in the journal, as every process makes them.
 static void add_text(RegNode& n, const std::vector<std::pair<const char16_t*, std::u16string>>& values) {
     for (const auto& [name, text] : values) {
@@ -1334,6 +1344,13 @@ static void load_hive(RegNode& n) {
         }
     }
     if (same_name(n.name, u"Windows.UI.Composition.Interactions.InteractionTracker")) fix_tracker(n);
+    if (same_name(n.name, u"Windows.ApplicationModel.Package") ||
+        same_name(n.name, u"Windows.Storage.ApplicationData") ||
+        same_name(n.name, u"Windows.ApplicationModel.Core.CoreApplication") ||
+        same_name(n.name, u"Windows.UI.Core.CoreWindow") ||
+        same_name(n.name, u"Windows.UI.Xaml.Controls.SwapChainPanel")) {
+        fix_winrt(n);
+    }
     if (flags & nk::SymLink) {
         for (auto& v : n.values) {
             if (upcase(v.name) == u"SYMBOLICLINKVALUE" && v.type == reg::REG_LINK) {

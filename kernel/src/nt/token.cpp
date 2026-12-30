@@ -16,6 +16,7 @@
 #include "../ke.hpp"
 #include "../vm.hpp"
 #include "../win32k/session.hpp"
+#include "appx.hpp"
 
 namespace pn {
 
@@ -167,7 +168,7 @@ std::vector<Group> shown_groups(const Token& t) {
     return all;
 }
 
-std::shared_ptr<Token> make_token(u64 state) {
+std::shared_ptr<Token> make_token(u64 state, u32 ac_slot) {
     auto t = std::make_shared<Token>();
     t->account = static_cast<Account>(state & 0xF);
     t->session = token_session(state);
@@ -178,6 +179,7 @@ std::shared_ptr<Token> make_token(u64 state) {
     t->limited = state >> 47 & 1;
     t->enabled = state >> 8 & held(*t);
     t->logon = static_cast<u32>(state >> kLogonShift);
+    t->ac_slot = ac_slot;
     t->id = next_luid();
     return t;
 }
@@ -198,9 +200,9 @@ std::shared_ptr<Token> process_token() {
     return g_token;
 }
 
-void set_process_token(u64 state) {
+void set_process_token(u64 state, u32 ac_slot) {
     std::lock_guard lk(g_mu);
-    g_token = make_token(state & ~0x10ull);
+    g_token = make_token(state & ~0x10ull, ac_slot);
 }
 
 std::shared_ptr<Token> effective_token() {
@@ -232,7 +234,7 @@ u32 write_account_sid(u64 at, Account a) {
 static NTSTATUS open_process_token(u64 h, u32 access, u64 out) {
     std::shared_ptr<Token> t;
     if (auto p = remote_process(h)) {
-        t = make_token(p->cell ? p->cell->token : system_token_state(p->session));
+        t = make_token(p->cell ? p->cell->token : system_token_state(p->session), p->cell ? p->cell->ac_slot : 0);
     } else {
         t = process_token();
     }
@@ -323,7 +325,20 @@ NTSYS(NtQueryInformationToken) {
                 if ((g.attributes & 0xC0000000) == 0xC0000000) return groups({g});
             return st::NOT_FOUND;
         }
-        case 11: case 30: case 37: case 38: return groups({});   // restricted SIDs, capabilities, device groups
+        case 11: case 37: case 38: return groups({});   // restricted SIDs, device groups
+        case 30: {  // TokenCapabilities
+            if (!t->ac_slot) return groups({});
+            std::vector<Group> caps;
+            for (const auto& c_sid : appx_slot_caps(t->ac_slot)) {
+                Group g{};
+                g.authority = 15;
+                g.count = c_sid.count;
+                std::memcpy(g.subs, c_sid.subs, 4u * c_sid.count);
+                g.attributes = 4;  // SE_GROUP_ENABLED
+                caps.push_back(g);
+            }
+            return groups(caps);
+        }
         case 3: {  // TokenPrivileges
             const u32 n = static_cast<u32>(std::popcount(held(*t)));
             if (!need(4 + 12 * n)) return st::BUFFER_TOO_SMALL;
@@ -404,8 +419,10 @@ NTSYS(NtQueryInformationToken) {
         }
         case 18: return put32(1);  // TokenElevationType: default
         case 20: return put32(!t->limited && (t->trust == 0));  // TokenElevation
-        case 21: case 23: case 24: case 26: case 29: case 40: case 42: case 47: case 48:
-            // HasRestrictions, Virtualization*, UIAccess, IsAppContainer, IsRestricted, PrivateNameSpace, ...
+        case 21: return put32(t->ac_slot || t->limited || t->bare ? 1 : 0);  // HasRestrictions
+        case 29: return put32(t->ac_slot ? 1 : 0);  // TokenIsAppContainer
+        case 23: case 24: case 26: case 40: case 42: case 47: case 48:
+            // Virtualization*, UIAccess, IsRestricted, PrivateNameSpace, ...
             return put32(0);
         case 27: return put32(1);  // TokenMandatoryPolicy: no write up
         case 25: {  // TokenIntegrityLevel
@@ -415,9 +432,25 @@ NTSYS(NtQueryInformationToken) {
             write_sid(buf + 16, 16, {integrity(*t)});
             return st::SUCCESS;
         }
-        case 44: {  // TokenBnoIsolation {IsolationPrefix, IsolationEnabled}: not isolated
-            if (!need(16)) return st::BUFFER_TOO_SMALL;
-            std::memset(gp<void>(buf), 0, 16);
+        case 32: {  // TokenAppContainerNumber
+            AppxMeta meta;
+            return put32(t->ac_slot && appx_package_meta(t->ac_slot, meta) ? meta.ac_number : 0);
+        }
+        case 44: {  // TokenBnoIsolation {IsolationPrefix, IsolationEnabled}
+            const std::u16string prefix = t->ac_slot ? appx_slot_sid_string(t->ac_slot) : std::u16string();
+            if (prefix.empty()) {
+                if (!need(24)) return st::BUFFER_TOO_SMALL;
+                std::memset(gp<void>(buf), 0, 24);
+                return st::SUCCESS;
+            }
+            const u32 bytes = static_cast<u32>(prefix.size() * 2);
+            if (!need(24 + bytes + 2)) return st::BUFFER_TOO_SMALL;
+            std::memset(gp<void>(buf), 0, 24);
+            *gp<u16>(buf) = static_cast<u16>(bytes);
+            *gp<u16>(buf + 2) = static_cast<u16>(bytes + 2);
+            *gp<u64>(buf + 8) = buf + 24;
+            std::memcpy(gp<void>(buf + 24), prefix.data(), bytes + 2);
+            *gp<u8>(buf + 16) = 1;
             return st::SUCCESS;
         }
         case 33: case 34: case 39: {  // claims of the user and the device, security attributes: none
@@ -439,9 +472,21 @@ NTSYS(NtQueryInformationToken) {
             if (has) std::memcpy(gp<void>(buf + 8), &sid, sizeof sid);
             return st::SUCCESS;
         }
-        case 31: {  // TokenAppContainerSid: none
-            if (!need(8)) return st::BUFFER_TOO_SMALL;
-            *gp<u64>(buf) = 0;
+        case 31: {  // TokenAppContainerSid
+            std::vector<u32> subs;
+            if (!t->ac_slot || !appx_slot_sid(t->ac_slot, subs)) {
+                if (!need(8)) return st::BUFFER_TOO_SMALL;
+                *gp<u64>(buf) = 0;
+                return st::SUCCESS;
+            }
+            const u32 sid_bytes = 8 + 4u * static_cast<u32>(subs.size());
+            if (!need(8 + sid_bytes)) return st::BUFFER_TOO_SMALL;
+            *gp<u64>(buf) = buf + 8;
+            gp<u8>(buf + 8)[0] = 1;
+            gp<u8>(buf + 8)[1] = static_cast<u8>(subs.size());
+            std::memset(gp<u8>(buf + 10), 0, 5);
+            gp<u8>(buf + 8)[7] = 15;
+            std::memcpy(gp<u8>(buf + 16), subs.data(), 4u * subs.size());
             return st::SUCCESS;
         }
     }
@@ -483,6 +528,21 @@ u32 allowed_access(u64 sd, const Token& who, const u32* gm, u64 self) {
         if (user[1] == *gp<u8>(sid + 1) && std::memcmp(user, gp<void>(sid), 8 + 4 * user[1]) == 0) return true;
         // S-1-5-80-...: one service. All of them run as SYSTEM, and a token does not say which it is for: it may do what any of them may.
         if (counts == 4 && who.account == Account::System && *gp<u8>(sid + 1) == 6 && *gp<u8>(sid + 7) == 5 && *gp<u32>(sid + 8) == 80) return true;
+        if (who.ac_slot) {
+            std::vector<u32> ac;
+            if (appx_slot_sid(who.ac_slot, ac) && *gp<u8>(sid + 7) == 15 && *gp<u8>(sid + 1) == ac.size() &&
+                std::memcmp(ac.data(), gp<void>(sid + 8), 4u * ac.size()) == 0)
+                return true;
+            // ALL APPLICATION PACKAGES (S-1-15-2-1)
+            if (*gp<u8>(sid + 7) == 15 && *gp<u8>(sid + 1) == 2 &&
+                *gp<u32>(sid + 8) == 2 && *gp<u32>(sid + 12) == 1)
+                return true;
+            for (const auto& cap : appx_slot_caps(who.ac_slot)) {
+                if (*gp<u8>(sid + 7) == 15 && *gp<u8>(sid + 1) == cap.count &&
+                    std::memcmp(cap.subs, gp<void>(sid + 8), 4u * cap.count) == 0)
+                    return true;
+            }
+        }
         for (auto& g : mine)
             if (g.attributes & counts && g.authority == *gp<u8>(sid + 7) && g.count == *gp<u8>(sid + 1) &&
                 std::memcmp(g.subs, gp<void>(sid + 8), 4u * g.count) == 0)
@@ -713,8 +773,19 @@ NTSYS(NtQuerySecurityAttributesToken) {
         std::vector<std::u16string> texts;
         u64 number;
     };
+    NTSTATUS ts = st::SUCCESS;
+    auto tok = token_of(c, c.arg(0), ts);
+    if (!tok) return ts;
     std::vector<Attribute> all, found;
-    if (const std::u16string& full = package_name(); !full.empty()) {
+    AppxMeta meta;
+    u32 slot = tok->ac_slot ? tok->ac_slot : appx_find_by_image(process().image_path);
+    if (slot && appx_package_meta(slot, meta) && meta.is_package && !meta.full_name.empty()) {
+        all.push_back({u"WIN://SYSAPPID", {meta.full_name, meta.app_id.empty() ? u"App" : meta.app_id, meta.family_name}, 0});
+        all.push_back({u"WIN://PKG", {}, (meta.cap_flags & kCapRunFullTrust) ? (3ull << 32 | 5ull) : (3ull << 32 | 1ull)});
+        for (const auto& cap : appx_slot_caps(slot)) {
+            if (cap.name[0]) all.push_back({upcase(u"WIN://CAP_" + widen(cap.name)), {}, 1});
+        }
+    } else if (const std::u16string& full = package_name(); !full.empty()) {
         all.push_back({u"WIN://SYSAPPID", {full, u"App", full.substr(0, full.find(u'_')) + full.substr(full.rfind(u'_'))}, 0});
         all.push_back({u"WIN://PKG", {}, 3ull << 32 | 5});  // from the Store; a packaged program with full trust
     }
@@ -792,7 +863,7 @@ NTSYS(NtDuplicateToken) {
     NTSTATUS s;
     auto t = token_of(c, c.arg(0), s);
     if (!t) return s;
-    auto n = make_token(token_state(t.get()));
+    auto n = make_token(token_state(t.get()), t->ac_slot);
     n->impersonation = c.arg32(4) == 2;
     // The level comes with OBJECT_ATTRIBUTES.SecurityQualityOfService.
     if (u64 qos = c.arg(2) ? *gp<u64>(c.arg(2) + 0x28) : 0) n->level = *gp<u32>(qos + 4) & 3;
@@ -805,7 +876,7 @@ NTSYS(NtFilterToken) {
     NTSTATUS s;
     auto t = token_of(c, c.arg(0), s);
     if (!t) return s;
-    auto n = make_token(token_state(t.get()));
+    auto n = make_token(token_state(t.get()), t->ac_slot);
     const u32 flags = c.arg32(1);
     if (u64 off = c.arg(2))  // TOKEN_GROUPS. Of the groups only Administrators makes a difference here.
         for (u32 i = 0; i < *gp<u32>(off); ++i) {
@@ -823,13 +894,23 @@ NTSYS(NtFilterToken) {
 }
 
 // NtCreateLowBoxToken(NewToken, Existing, Access, ObjectAttributes, PackageSid, CapabilityCount, Capabilities, HandleCount, Handles).
-// A token for a process in an AppContainer. Nothing here keeps such a process apart: it is the existing token once more, and says so
-// when it is asked (TokenIsAppContainer).
+// Creates a real LowBox AppContainer token with PackageSid, Capability SIDs, Low integrity level (0x1000),
+// stripped privileges, and an isolated BNO namespace directory under \Sessions\1\AppContainerNamedObjects\<SID>.
 NTSYS(NtCreateLowBoxToken) {
     NTSTATUS s;
     auto t = token_of(c, c.arg(1), s);
     if (!t) return s;
-    put_word(c.arg(0), handles().insert(make_token(token_state(t.get())), c.arg32(2), handle_attributes(c.arg(3))));
+    const u32 slot = appx_find_or_create_lowbox(c.arg(4), c.arg32(5), c.arg(6));
+    if (!slot) return st::INVALID_PARAMETER;
+    AppxMeta meta;
+    const bool has_meta = appx_package_meta(slot, meta);
+    auto n = make_token(token_state(t.get()), slot);
+    n->limited = true;
+    n->bare = !(has_meta && (meta.cap_flags & kCapRunFullTrust));
+    n->trust = 2;  // Low Integrity (SECURITY_MANDATORY_LOW_RID = 0x1000)
+    n->enabled &= held(*n);
+    u32 access = c.arg32(2);
+    put_word(c.arg(0), handles().insert(n, access & 0x02000000 ? 0xF01FF : access, handle_attributes(c.arg(3))));
     return st::SUCCESS;
 }
 
@@ -839,7 +920,8 @@ NTSYS(NtCompareTokens) {
     if (!a) return s;
     auto b = token_of(c, c.arg(1), s);
     if (!b) return s;
-    *gp<u8>(c.arg(2)) = a->account == b->account && a->logon == b->logon && a->limited == b->limited && a->bare == b->bare;
+    *gp<u8>(c.arg(2)) = a->account == b->account && a->logon == b->logon && a->limited == b->limited &&
+                        a->bare == b->bare && a->ac_slot == b->ac_slot;
     return st::SUCCESS;
 }
 

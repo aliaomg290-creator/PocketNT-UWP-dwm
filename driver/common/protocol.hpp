@@ -40,11 +40,11 @@ enum Features : u8 { Sampled = 1, Target = 2, Blendable = 4, Depth = 8, Vertex =
 // D3DKMTEscape on the GPU adapter: driver-private data for the kernel.
 struct Escape {
     static constexpr u32 kMagic = 0x47544E50;  // "PNTG"
-    enum : u32 { Connect = 1, AddArena, Wake, Wait, Known };
+    enum : u32 { Connect = 1, AddArena, Wake, Wait, Known, Composite };
     u32 magic, op;
     u32 a, b;   // AddArena: kind, and out its number. Wait: the submission, milliseconds. Known: a shared allocation, and out
                 // whether a device or a handle still holds it
-    u64 p;      // Connect: out the ring's address. AddArena: size, and out its address
+    u64 p;      // Connect: out the ring's address. AddArena: size, and out its address. Composite: CompositeCmd*
 };
 
 // The kernel to the Vulkan process, on their socket; the answer comes with the arena's descriptor.
@@ -69,7 +69,7 @@ enum class Op : u32 {
     VertexBuffers, IndexBuffer, Topology, Layout, Shader, Constants, Textures, Samplers, Targets, ComputeUavs, Viewports, Scissors, Blend,
     DepthState, Raster, StreamTargets,
     ClearTarget, ClearDepth, ClearUav, ClearRects, Draw, DrawIndexed, DrawIndirect, Dispatch, DispatchIndirect, DrawAuto, BeginQuery, EndQuery, Predicate,
-    CreateQuery, DestroyQuery, CopyCount,
+    CreateQuery, DestroyQuery, CopyCount, Composite,
 };
 
 struct Command {
@@ -132,6 +132,12 @@ struct IndirectCmd : Command { u32 buffer, offset, indexed, pad; };
 struct DispatchCmd : Command { u32 x, y, z, pad; };
 struct QueryCmd : Command { u32 id, type; Place result; };  // CreateQuery and EndQuery say where the result goes
 struct CopyCountCmd : Command { u32 to, offset; Place counter; };
+struct CompositeCmd : Command {
+    u32 src_image, dst_image;
+    u32 src_x, src_y, src_w, src_h;
+    u32 dst_x, dst_y, dst_w, dst_h;
+    u32 alpha, blur_radius, tint_argb, flags;
+};
 
 enum class QueryType : u32 { Occlusion, OcclusionAny, Timestamp, Statistics, StreamOut };
 

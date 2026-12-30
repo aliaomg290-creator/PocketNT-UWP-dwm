@@ -73,6 +73,7 @@ struct Cell {
     u64 pid = 0, parent = 0, peb = 0, params = 0, main_tid = 0;
     i32 host_pid = 0;
     u64 token = 0;  // token_state() of what it runs with
+    u32 ac_slot = 0;  // AppContainer / package record slot
     u8 protection = 0;
     u64 image_dev = 0, image_ino = 0;
     u64 ended = 0;  // when, and what it and its first thread had used by then

@@ -27,6 +27,7 @@
 #include "../vm.hpp"
 #include "blend.hpp"
 #include "draw.hpp"
+#include "dwm_compositor.hpp"
 #include "dxgk.hpp"
 #include "internal.hpp"
 #include "win32k.hpp"
@@ -241,10 +242,13 @@ struct Picture {
     float opacity = 1;
     Stamp stamp{};
     bool opaque = false;
+    float blur_radius = 0;
+    u32 tint = 0;
     Rect at;  // the pixels of the window it can cover
     bool same_but_for_pixels(const Picture& o) const {
         return colour == o.colour && inverts == o.inverts && from == o.from && to == o.to && m == o.m && clip == o.clip && opacity == o.opacity &&
-               opaque == o.opaque && stamp.width == o.stamp.width && stamp.height == o.stamp.height;
+               opaque == o.opaque && blur_radius == o.blur_radius && tint == o.tint &&
+               stamp.width == o.stamp.width && stamp.height == o.stamp.height;
     }
 };
 
@@ -645,6 +649,8 @@ Rect difference(const std::vector<Picture>& was, const std::vector<Picture>& now
 void put(Canvas& cv, const Picture& p) {
     const Rect r = intersect(p.at, cv.part);
     if (r.empty()) return;
+    if (p.blur_radius > 0.f || (p.tint >> 24))
+        dwm_blur_rect(cv.px, cv.w, cv.w, cv.h, r, static_cast<i32>(std::lround(p.blur_radius)), p.tint, false);
     auto [x0, y0, x1, y1] = r;
     if (p.inverts) {  // as a text cursor does it
         for (i32 y = y0; y < y1; ++y)
@@ -772,17 +778,19 @@ void pieces(const Resource& r, F&& f) {
 }
 
 // Draws `part` of a surface at `to`.
-void surface(Canvas& cv, const Resource& r, const Box& part, const Box& to, const Matrix& m, const Box& clip, float opacity) {
+void surface(Canvas& cv, const Resource& r, const Box& part, const Box& to, const Matrix& m, const Box& clip, float opacity, float blur_radius = 0, u32 tint = 0) {
     const float x = (to.r - to.l) / (part.r - part.l), y = (to.b - to.t) / (part.b - part.t);
     const Matrix place{x, 0, 0, y, to.l - part.l * x, to.t - part.t * y};
     pieces(r, [&](const std::shared_ptr<Frame>& f, const Box& where, const Matrix& into) {
         const Box q = within(where, part);
-        if (!q.empty()) picture(cv, {.frame = f, .from = moved(q, into), .to = moved(q, place), .m = m, .clip = clip, .opacity = opacity});
+        if (!q.empty())
+            picture(cv, {.frame = f, .from = moved(q, into), .to = moved(q, place), .m = m, .clip = clip,
+                         .opacity = opacity, .blur_radius = blur_radius, .tint = tint});
     });
 }
 
 // Paints a rectangle of that size with a brush. The clip is inside of it.
-void paint(Canvas& cv, const Resource& b, float w, float h, const Matrix& m, const Box& clip, float opacity, bool inverts) {
+void paint(Canvas& cv, const Resource& b, float w, float h, const Matrix& m, const Box& clip, float opacity, bool inverts, float blur_radius = 0, u32 tint = 0) {
     const auto cut = b.type == kNineGrid ? b.ref(nine::Source) : nullptr;  // another brush, whose picture this one cuts up
     const Resource& of = cut ? *cut : b;
     const auto s = of.type == kSurfaceBrush ? of.ref(brush::Surface) : nullptr;
@@ -792,8 +800,8 @@ void paint(Canvas& cv, const Resource& b, float w, float h, const Matrix& m, con
     const u32 one = byte(q[3]) << 24 | byte(q[0] * q[3]) << 16 | byte(q[1] * q[3]) << 8 | byte(q[2] * q[3]);
     if (!s && inverts) return picture(cv, {.colour = one, .inverts = true, .to = clip, .clip = clip, .opacity = opacity});
     auto draw = [&](const Box& from, const Box& to) {
-        if (s) surface(cv, *s, from, to, m, clip, opacity);
-        else picture(cv, {.colour = one, .to = to, .m = m, .clip = clip, .opacity = opacity});
+        if (s) surface(cv, *s, from, to, m, clip, opacity, blur_radius, tint);
+        else picture(cv, {.colour = one, .to = to, .m = m, .clip = clip, .opacity = opacity, .blur_radius = blur_radius, .tint = tint});
     };
     i32 from[4]{};
     if (s && !of.vector(brush::Part, from))
@@ -824,7 +832,7 @@ void paint(Canvas& cv, const Resource& b, float w, float h, const Matrix& m, con
 constexpr Box kAll{-1e6f, -1e6f, 1e6f, 1e6f};
 
 // w and h: the size of the parent.
-void visual(Canvas& cv, const Resource& v, const Matrix& parent, float w, float h, Box clip, float opacity, int depth) {
+void visual(Canvas& cv, const Resource& v, const Matrix& parent, float w, float h, Box clip, float opacity, float blur_radius, u32 tint, int depth) {
     if (depth > 64 || !v.whole(vis::Visible, 1)) return;
     float size[2]{}, share[2]{}, offset[2]{}, offset_share[2]{};
     v.vector(vis::Size, size), v.vector(vis::SizeShare, share), v.vector(vis::Offset, offset), v.vector(vis::OffsetShare, offset_share);
@@ -846,15 +854,24 @@ void visual(Canvas& cv, const Resource& v, const Matrix& parent, float w, float 
         clip = within(clip, moved(inset ? Box{b.l, b.t, w - b.r, h - b.b} : b, m));
     }
     opacity *= cv.of(v, vis::Opacity, 1);
-    if (auto e = v.ref(vis::Effect); e && e->type == kEffectGroup) opacity *= cv.of(*e, 1, 1);
+    if (auto e = v.ref(vis::Effect); e && e->type == kEffectGroup) {
+        opacity *= cv.of(*e, 1, 1);
+        const float br = cv.of(*e, 0, 0);
+        if (br > 0.f) blur_radius = std::max(blur_radius, br);
+        float c[4]{};
+        if (e->vector(2, c)) {
+            auto byte = [](float f) { return u32(std::lround(std::clamp(f, 0.f, 1.f) * 255)); };
+            tint = byte(c[3]) << 24 | byte(c[0]) << 16 | byte(c[1]) << 8 | byte(c[2]);
+        }
+    }
     if (opacity <= 0 || clip.empty()) return;
     if (v.type == kSprite) {
         const Box in = within(clip, moved({0, 0, w, h}, m));
-        if (auto b = v.ref(sprite::Brush); b && !in.empty()) paint(cv, *b, w, h, m, in, opacity, v.whole(vis::Mode, 0) == kInvert);
+        if (auto b = v.ref(sprite::Brush); b && !in.empty()) paint(cv, *b, w, h, m, in, opacity, v.whole(vis::Mode, 0) == kInvert, blur_radius, tint);
     }
-    if (auto r = v.ref(vis::Content)) surface(cv, *r, kAll, kAll, m, clip, opacity);
+    if (auto r = v.ref(vis::Content)) surface(cv, *r, kAll, kAll, m, clip, opacity, blur_radius, tint);
     for (auto& k : v.children)
-        if (k) visual(cv, *k, m, w, h, clip, opacity, depth + 1);
+        if (k) visual(cv, *k, m, w, h, clip, opacity, blur_radius, tint, depth + 1);
 }
 
 bool Channel::draw() {
@@ -901,7 +918,7 @@ bool Channel::draw() {
         w->top()->overlays = true;
         if (sheet.size() < size_t(cx) * size_t(cy)) sheet.resize(size_t(cx) * size_t(cy));
         Canvas cv{sheet.data(), cx, cy, display_clock()};
-        visual(cv, *root, {}, float(cx), float(cy), {0, 0, float(cx), float(cy)}, 1, 0);
+        visual(cv, *root, {}, float(cx), float(cy), {0, 0, float(cx), float(cy)}, 1, 0.f, 0, 0);
         moves |= cv.moves;
         const auto [before, first] = shown.try_emplace(hwnd);
         cv.part = all || first || w->over_by != id ? Rect{0, 0, cx, cy} : difference(before->second, cv.all);

@@ -21,10 +21,11 @@ struct Token : Object {
     bool bare = false;     // of the privileges only SeChangeNotify is left
     u8 trust = 0;          // integrity: 0 the account's own (high, or system), 1 medium, 2 low, 3 untrusted
     u32 logon = 0;    // whose groups it has: a record of its logon, 0 for the account's usual ones
+    u32 ac_slot = 0;  // AppContainer / Appx package record slot in SLOT_APPX
     u64 id = 0;
 };
 
-std::shared_ptr<Token> make_token(u64 state);
+std::shared_ptr<Token> make_token(u64 state, u32 ac_slot = 0);
 // The parts that travel to another process, as one number.
 u64 token_state(Object* token);
 // Privilege numbers start at 2, leaving bit 8 (privilege 0) free.
@@ -34,7 +35,7 @@ constexpr u32 token_session(u64 state) { return state & kSessionZero ? 0 : 1; }
 u64 system_token_state(u32 session = 0);
 u64 user_token_state();  // what the user's programs start with
 std::shared_ptr<Token> process_token();  // the one this process runs with
-void set_process_token(u64 state);
+void set_process_token(u64 state, u32 ac_slot = 0);
 std::shared_ptr<Token> effective_token();  // the thread's, else the process's
 
 // What a security descriptor allows a token. generic: what the generic rights to read, write, execute and

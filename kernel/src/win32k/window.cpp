@@ -6,8 +6,10 @@
 #include "../image.hpp"
 #include "../log.hpp"
 #include "../nls.hpp"
+#include "../nt/appx.hpp"
 #include "../syscall.hpp"
 #include "draw.hpp"
+#include "dwm_compositor.hpp"
 #include "window.hpp"
 
 namespace pn::win32k {
@@ -217,6 +219,7 @@ void bury(Window* w) {
     set_link(w, wnd::spwndOwner, nullptr);
     handle_free(h);
     scroll_forget(h);
+    dwm_window_destroyed(h);
     w->cls->windows--;
     if (w->surf) shm_free(reinterpret_cast<u64>(w->surf));
     w->surf = nullptr;
@@ -1234,8 +1237,20 @@ bool show_window(Call& c, Window* w, u32 cmd) {
         }
         if (cmd == 4 || cmd == 8 || cmd == 7 || (!top && !(w->exstyle() & 0x40 /*WS_EX_MDICHILD*/))) flags |= 0x10;
     }
+    const Rect anim_before = w->rect();
     set_window_pos(c, w, 0, r.left, r.top, r.width(), r.height(), flags);
     if (w->dead) return was;
+    if (top && !w->view_w && !w->transitions_disabled && !w->server_proc) {
+        if (!was && cmd != 0 && !minimize) {
+            const Rect target = w->rect();
+            const Rect from{target.left + dp(12), target.top + dp(12), target.right - dp(12), target.bottom - dp(12)};
+            if (from.width() > 8 && from.height() > 8) dwm_start_animation(w, kDwmAnimOpen, from, 150);
+        } else if (minimize && was && !(st & WS_MINIMIZE) && !anim_before.empty()) {
+            dwm_start_animation(w, kDwmAnimMinimize, anim_before, 140);
+        } else if (normal && (st & WS_MINIMIZE) && !anim_before.empty()) {
+            dwm_start_animation(w, kDwmAnimRestore, anim_before, 150);
+        }
+    }
     if (cmd != 0 && w->tell_size) {
         w->tell_size = false;
         Rect cr = w->client();
@@ -1249,6 +1264,7 @@ bool show_window(Call& c, Window* w, u32 cmd) {
     } else if (cmd != 0 && !(flags & 0x10)) {
         activate(&c, w);
     }
+    plm_window_visibility(w->hwnd, cmd != 0 && !minimize, minimize);
     return was;
 }
 
