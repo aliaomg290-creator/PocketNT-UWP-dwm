@@ -77,6 +77,7 @@ fun PocketNtDialogHost(
     onToggleAutoUpdates: () -> Unit,
     onSkipUpdate: (String) -> Unit,
     onRequestUsb: (UsbOpticalDrive) -> Unit,
+    onPick32BitImage: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -498,8 +499,14 @@ fun PocketNtDialogHost(
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        onToast("32-bit SysWOW64 unpacking requires native libpntsetup.so.")
                         onDismiss()
+                        if (state.isWindowsInstalled) {
+                            if (state.hasNativeSetup && state.hasNativeBridge) {
+                                onPick32BitImage()
+                            } else {
+                                onToast("Build APK with NDK via GitHub Actions or ./scripts/build_apk.sh to unpack 32-bit SysWOW64.")
+                            }
+                        }
                     }) { Text(stringResource(R.string.next)) }
                 }
             )

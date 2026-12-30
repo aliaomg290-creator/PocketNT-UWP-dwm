@@ -25,6 +25,7 @@ cp "$ROOT/build/android/pntsound" "$JNILIBS/libpntsound.so"
 cp "$ROOT/build/android/pntsetup" "$JNILIBS/libpntsetup.so"
 [[ -f "$ROOT/build/android/pntvk" ]] && cp "$ROOT/build/android/pntvk" "$JNILIBS/libpntvk.so"
 [[ -f "$ROOT/build/android/pntgl" ]] && cp "$ROOT/build/android/pntgl" "$JNILIBS/libpntgl.so"
+[[ -f "$ROOT/build/android/libpntjni.so" ]] && cp "$ROOT/build/android/libpntjni.so" "$JNILIBS/libpntjni.so"
 
 # Strip debug symbols if llvm-strip is available
 NDK="${ANDROID_NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"

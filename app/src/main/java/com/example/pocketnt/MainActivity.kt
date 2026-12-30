@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -38,6 +39,16 @@ open class MainActivity : ComponentActivity() {
 
     protected open val startInApps: Boolean = false
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.syncClipboardToWindows()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (viewModel.handleAndroidKeyEvent(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -55,6 +66,12 @@ open class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) viewModel.handlePickedEsd(uri)
+            }
+
+            val esd32Picker = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) viewModel.install32BitSupport(uri)
             }
 
             LaunchedEffect(state.keepScreenOn) {
@@ -105,6 +122,7 @@ open class MainActivity : ComponentActivity() {
                             onOpenReport = { viewModel.showDialog(ActiveDialog.REPORT) },
                             onStartDownload = viewModel::startEsdDownload,
                             onPickEsdFile = { esdPicker.launch(arrayOf("*/*")) },
+                            onImportTar = viewModel::startTarImport,
                             onRetryNetwork = viewModel::retrySetupNetwork,
                             onCancelWork = viewModel::cancelSetupWork,
                             onDeleteKept = viewModel::deleteKeptEsd,
@@ -118,6 +136,13 @@ open class MainActivity : ComponentActivity() {
                             prefs = viewModel.prefs,
                             onToggleMenu = viewModel::toggleMenu,
                             onToggleSession = viewModel::toggleSessionRunning,
+                            onSurfaceChanged = viewModel::onDesktopSurfaceChanged,
+                            onPointerAtView = viewModel::sendPointerAtView,
+                            onPointerDelta = viewModel::sendPointerDelta,
+                            onWheel = viewModel::sendWheel,
+                            onDockClick = viewModel::sendDockClick,
+                            onSoftKey = viewModel::sendSoftKey,
+                            onTextCommit = viewModel::sendTextCommit,
                             onToggleKeyboard = viewModel::toggleSoftKeyboard,
                             onCloseKeyboard = viewModel::closeSoftKeyboard,
                             onToggleMouseMode = viewModel::toggleMouseMode,
@@ -145,9 +170,7 @@ open class MainActivity : ComponentActivity() {
                         AppScreen.APPS -> AppsScreen(
                             state = state,
                             onSearchChanged = viewModel::updateAppsSearch,
-                            onLaunchApp = { entry ->
-                                viewModel.toast("Launching ${entry.name} requires libpocketnt.so native runtime.")
-                            },
+                            onLaunchApp = viewModel::launchWindowsApp,
                             onOpenDesktop = viewModel::navigateToDesktop,
                             onPowerOff = viewModel::toggleSessionRunning
                         )
@@ -170,6 +193,7 @@ open class MainActivity : ComponentActivity() {
                         onToggleAutoUpdates = viewModel::toggleAutoUpdates,
                         onSkipUpdate = viewModel::skipUpdate,
                         onRequestUsb = viewModel::requestUsbPermission,
+                        onPick32BitImage = { esd32Picker.launch(arrayOf("*/*")) },
                         onOpenUrl = openUrl,
                         onToast = viewModel::toast
                     )

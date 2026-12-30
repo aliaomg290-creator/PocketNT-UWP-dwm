@@ -78,6 +78,7 @@ fun SetupScreen(
     onOpenReport: () -> Unit,
     onStartDownload: (paid: Boolean) -> Unit,
     onPickEsdFile: () -> Unit,
+    onImportTar: () -> Unit,
     onRetryNetwork: () -> Unit,
     onCancelWork: () -> Unit,
     onDeleteKept: () -> Unit,
@@ -453,8 +454,8 @@ fun SetupScreen(
                         }
                         if (state.hasImportTar) {
                             OutlinedButton(
-                                onClick = { onToast("rootfs.tar detected; requires native libpntsetup.so to unpack.") },
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                onClick = onImportTar,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("setup_import_tar_button")
                             ) {
                                 Text(stringResource(R.string.get_tar))
                             }

@@ -4,9 +4,12 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.view.Display
+import android.view.KeyEvent
+import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketnt.AppsShortcutActivity
@@ -18,6 +21,7 @@ import com.example.pocketnt.data.PreferencesRepository
 import com.example.pocketnt.data.ProgramsCatalog
 import com.example.pocketnt.data.ReportBuilder
 import com.example.pocketnt.data.RuntimeEnvironment
+import com.example.pocketnt.data.SetupRunner
 import com.example.pocketnt.data.UpdateResult
 import com.example.pocketnt.data.UpdatesChecker
 import com.example.pocketnt.data.UsbOpticalDrive
@@ -26,7 +30,8 @@ import com.example.pocketnt.data.WindowsAppEntry
 import com.example.pocketnt.data.WindowsAppsReader
 import com.example.pocketnt.data.WindowsFeatures
 import com.example.pocketnt.data.WindowsImage
-import com.example.pocketnt.service.SessionService
+import com.example.pocketnt.runtime.WindowsKeyMapper
+import com.example.pocketnt.runtime.WindowsSession
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,8 +93,13 @@ data class PocketNtUiState(
     val is32BitMissing: Boolean = false,
     val hasNativeKernel: Boolean = false,
     val hasNativeSetup: Boolean = false,
+    val hasNativeBridge: Boolean = false,
     val unfitReason: String? = null,
     val sessionRunning: Boolean = false,
+    val sessionBooting: Boolean = false,
+    val shellReady: Boolean = false,
+    val pointerCaptured: Boolean = false,
+    val windowCount: Int = 0,
     val menuOpen: Boolean = false,
     val softKeyboardOpen: Boolean = false,
     val mouseMode: Boolean = false,
@@ -142,6 +152,77 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
     private var downloadFlow: DownloadFlow? = null
     private var programJob: Job? = null
 
+    private var surfaceRef: Surface? = null
+    private var surfaceW: Int = 1280
+    private var surfaceH: Int = 720
+    private var lastDensityDpi: Int = application.resources.displayMetrics.densityDpi
+    private var lastEdgePx: Int = 0
+
+    private val sessionCallbacks = object : WindowsSession.Callbacks {
+        override fun onShellReady() {
+            val apps = WindowsAppsReader.read(getApplication())
+            _uiState.update {
+                it.copy(
+                    shellReady = true,
+                    sessionBooting = false,
+                    installedApps = apps
+                )
+            }
+        }
+
+        override fun onSessionEnded(restart: Boolean) {
+            _uiState.update {
+                it.copy(
+                    sessionRunning = false,
+                    sessionBooting = false,
+                    shellReady = false,
+                    pointerCaptured = false,
+                    windowCount = 0
+                )
+            }
+            if (restart) {
+                viewModelScope.launch {
+                    delay(150)
+                    startSession()
+                }
+            }
+        }
+
+        override fun onOpenMenu() {
+            _uiState.update { it.copy(menuOpen = true) }
+        }
+
+        override fun onCursorUpdated(x: Int, y: Int, buttons: Int, captured: Boolean, shape: Int) {
+            _uiState.update { it.copy(pointerCaptured = captured) }
+        }
+
+        override fun onWindowCountChanged(count: Int) {
+            _uiState.update { it.copy(windowCount = count) }
+        }
+
+        override fun onKeepScreenOnRequested(keepOn: Boolean) {
+            _uiState.update { it.copy(keepScreenOn = prefs.keepScreenOn || keepOn) }
+        }
+
+        override fun onAppsListMaybeUpdated() {
+            val apps = WindowsAppsReader.read(getApplication())
+            _uiState.update { it.copy(installedApps = apps) }
+        }
+
+        override fun onError(message: String) {
+            _uiState.update {
+                it.copy(
+                    sessionRunning = false,
+                    sessionBooting = false,
+                    shellReady = false,
+                    toastMessage = message
+                )
+            }
+        }
+    }
+
+    private val session = WindowsSession(application, sessionCallbacks)
+
     init {
         refreshEnvironment()
         viewModelScope.launch {
@@ -152,6 +233,17 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
             delay(2800)
             _uiState.update { it.copy(showSplash = false) }
         }
+        val state = _uiState.value
+        if (state.screen == AppScreen.DESKTOP && state.isWindowsInstalled &&
+            state.hasNativeKernel && state.hasNativeBridge
+        ) {
+            startSession()
+        }
+    }
+
+    override fun onCleared() {
+        session.stop()
+        super.onCleared()
     }
 
     private fun initialState(app: Application): PocketNtUiState {
@@ -181,6 +273,7 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
             is32BitMissing = RuntimeEnvironment.is32BitMissing(app),
             hasNativeKernel = RuntimeEnvironment.hasNativeKernel(app),
             hasNativeSetup = RuntimeEnvironment.hasNativeSetup(app),
+            hasNativeBridge = RuntimeEnvironment.hasNativeBridge(),
             unfitReason = RuntimeEnvironment.unfitReason(app),
             mouseMode = prefs.mouseMode,
             mouseCapture = prefs.mouseCapture,
@@ -242,6 +335,7 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
                 is32BitMissing = RuntimeEnvironment.is32BitMissing(app),
                 hasNativeKernel = RuntimeEnvironment.hasNativeKernel(app),
                 hasNativeSetup = RuntimeEnvironment.hasNativeSetup(app),
+                hasNativeBridge = RuntimeEnvironment.hasNativeBridge(),
                 unfitReason = RuntimeEnvironment.unfitReason(app),
                 externalDisplayNames = externals,
                 usbDrives = usb,
@@ -314,25 +408,136 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
     fun openDesktopFromSetup() {
         prefs.desktopsSeenCount = (prefs.desktopsSeenCount + 1).coerceAtMost(3)
         refreshStarVisibility()
+        refreshEnvironment()
         _uiState.update { it.copy(screen = AppScreen.DESKTOP, setupCanGoBackToDesktop = false) }
+        val s = _uiState.value
+        if (s.isWindowsInstalled && s.hasNativeKernel && s.hasNativeBridge && !session.isRunning) {
+            startSession()
+        }
     }
 
     fun handlePickedEsd(uri: Uri) {
         val app = getApplication<Application>()
         val size = WindowsImage.sizeOf(app, uri)
-        val matched = WindowsImage.ofSize(size)
-        if (matched == null) {
-            val msg = if (size < 0) app.getString(R.string.error_open)
-            else app.getString(R.string.error_other_file, WindowsImage.VERSION)
-            _uiState.update { it.copy(setupProblem = msg, setupProblemIsSpace = false) }
+        if (size < 0) {
+            _uiState.update { it.copy(setupProblem = app.getString(R.string.error_open), setupProblemIsSpace = false) }
             return
         }
-        _uiState.update { it.copy(selectedImage = matched) }
-        beginSetupWork(existingFile = uri, paidAllowed = false)
+        val matched = WindowsImage.ofSize(size)
+        if (matched != null) {
+            _uiState.update { it.copy(selectedImage = matched) }
+            beginSetupWork(existingFile = uri, paidAllowed = false, verifyOfficialHash = true)
+        } else {
+            beginSetupWork(existingFile = uri, paidAllowed = false, verifyOfficialHash = false)
+        }
+    }
+
+    fun install32BitSupport(uri: Uri) {
+        val app = getApplication<Application>()
+        if (!RuntimeEnvironment.hasNativeSetup(app) || !RuntimeEnvironment.hasNativeBridge()) {
+            toast("Build APK with NDK via GitHub Actions or ./scripts/build_apk.sh to unpack 32-bit SysWOW64.")
+            return
+        }
+        toast("Unpacking 32-bit SysWOW64 libraries…")
+        viewModelScope.launch {
+            try {
+                val editions = SetupRunner.listEditions(app, uri)
+                val edition = SetupRunner.pickArm64Edition(editions)
+                SetupRunner.add32FromImage(
+                    ctx = app,
+                    uri = uri,
+                    editionIndex = edition.index,
+                    isCancelled = { false },
+                    onProgress = { _, _ -> }
+                )
+                refreshEnvironment()
+                toast("32-bit Windows (SysWOW64) support installed.")
+            } catch (e: Exception) {
+                toast("32-bit unpack failed: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
     }
 
     fun startEsdDownload(paidAllowed: Boolean) {
-        beginSetupWork(existingFile = null, paidAllowed = paidAllowed)
+        beginSetupWork(existingFile = null, paidAllowed = paidAllowed, verifyOfficialHash = true)
+    }
+
+    fun startTarImport() {
+        val app = getApplication<Application>()
+        val tarFile = RuntimeEnvironment.importTar(app)
+        if (!tarFile.isFile) {
+            toast("rootfs.tar not found in external files.")
+            return
+        }
+        val free = RuntimeEnvironment.availableStorageBytes(app)
+        val need = maxOf(tarFile.length(), WindowsImage.ROOT_BYTES / 2)
+        if (need > free) {
+            _uiState.update {
+                it.copy(
+                    setupProblem = app.getString(
+                        R.string.error_space,
+                        WindowsImage.formatGb(need),
+                        WindowsImage.formatGb(free)
+                    ),
+                    setupProblemIsSpace = true
+                )
+            }
+            return
+        }
+        setupJob?.cancel()
+        downloadFlow = null
+        _uiState.update {
+            it.copy(
+                setupPage = SetupPage.WORK,
+                setupWorking = true,
+                setupStepIndex = 2,
+                setupProgress = 0f,
+                setupAmountText = "",
+                setupSpeedText = "",
+                setupNetworkWarning = null,
+                setupProblem = null,
+                setupProblemIsSpace = false
+            )
+        }
+        setupJob = viewModelScope.launch {
+            try {
+                SetupRunner.importTar(
+                    ctx = app,
+                    tarFile = tarFile,
+                    isCancelled = { !isActive },
+                    onProgress = { done, total ->
+                        val frac = if (total > 0) done.toFloat() / total else 0f
+                        _uiState.update {
+                            it.copy(
+                                setupStepIndex = 2,
+                                setupProgress = frac,
+                                setupAmountText = app.getString(
+                                    R.string.work_amount,
+                                    WindowsImage.formatGb(done),
+                                    WindowsImage.formatGb(total)
+                                )
+                            )
+                        }
+                    }
+                )
+                prefs.windowsVersion = _uiState.value.selectedImage.version
+                _uiState.update {
+                    it.copy(
+                        setupWorking = false,
+                        setupKeptUri = null,
+                        setupPage = SetupPage.READY
+                    )
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                // handled by cancelSetupWork
+            } catch (_: InterruptedException) {
+                // cancelled
+            } catch (e: Exception) {
+                failSetup(app.getString(R.string.error_setup, e.message ?: e.javaClass.simpleName))
+            } finally {
+                refreshEnvironment()
+            }
+        }
     }
 
     fun cancelSetupWork() {
@@ -355,7 +560,7 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
         flow.now = true
     }
 
-    private fun beginSetupWork(existingFile: Uri?, paidAllowed: Boolean) {
+    private fun beginSetupWork(existingFile: Uri?, paidAllowed: Boolean, verifyOfficialHash: Boolean) {
         val app = getApplication<Application>()
         val image = _uiState.value.selectedImage
         val need = WindowsImage.ROOT_BYTES +
@@ -381,7 +586,7 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 setupPage = SetupPage.WORK,
                 setupWorking = true,
-                setupStepIndex = if (existingFile == null) 0 else 1,
+                setupStepIndex = if (existingFile == null) 0 else if (verifyOfficialHash) 1 else 2,
                 setupProgress = 0f,
                 setupAmountText = "",
                 setupSpeedText = "",
@@ -425,41 +630,75 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 )
-                _uiState.update { it.copy(setupStepIndex = 1, setupProgress = 0f) }
-                image.verifySha256(
+                if (verifyOfficialHash) {
+                    _uiState.update { it.copy(setupStepIndex = 1, setupProgress = 0f, setupAmountText = "") }
+                    image.verifySha256(
+                        ctx = app,
+                        file = esdUri,
+                        isCancelled = { !isActive },
+                        onProgress = { done, total ->
+                            _uiState.update {
+                                it.copy(
+                                    setupProgress = if (total > 0) done.toFloat() / total else 0f,
+                                    setupAmountText = app.getString(
+                                        R.string.work_amount,
+                                        WindowsImage.formatGb(done),
+                                        WindowsImage.formatGb(total)
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+                if (existingFile == null) WindowsImage.publish(app, esdUri)
+
+                if (!RuntimeEnvironment.hasNativeSetup(app) || !RuntimeEnvironment.hasNativeBridge()) {
+                    throw IllegalStateException(
+                        "Native unpacker (libpntsetup.so / libpntjni.so) is not bundled in this APK. " +
+                            "Build with NDK via GitHub Actions or ./scripts/build_apk.sh."
+                    )
+                }
+
+                _uiState.update { it.copy(setupStepIndex = 2, setupProgress = 0f, setupAmountText = "") }
+                val editions = SetupRunner.listEditions(app, esdUri)
+                val edition = SetupRunner.pickArm64Edition(editions)
+                SetupRunner.installImage(
                     ctx = app,
-                    file = esdUri,
+                    uri = esdUri,
+                    editionIndex = edition.index,
+                    includeEdge = false,
                     isCancelled = { !isActive },
                     onProgress = { done, total ->
+                        val frac = if (total > 0) done.toFloat() / total else 0f
                         _uiState.update {
                             it.copy(
-                                setupProgress = if (total > 0) done.toFloat() / total else 0f,
-                                setupAmountText = app.getString(
-                                    R.string.work_amount,
-                                    WindowsImage.formatGb(done),
-                                    WindowsImage.formatGb(total)
-                                )
+                                setupStepIndex = 2,
+                                setupProgress = frac,
+                                setupAmountText = if (total > 0) {
+                                    app.getString(
+                                        R.string.work_amount,
+                                        WindowsImage.formatGb(done),
+                                        WindowsImage.formatGb(total)
+                                    )
+                                } else ""
                             )
                         }
                     }
                 )
-                if (existingFile == null) WindowsImage.publish(app, esdUri)
-                if (!RuntimeEnvironment.hasNativeSetup(app)) {
-                    throw IllegalStateException(
-                        "Native unpacker (libpntsetup.so) is not bundled in this Compose-only build. " +
-                            "The Windows ESD was verified and saved to ${WindowsImage.FOLDER}."
-                    )
-                }
+
                 prefs.windowsVersion = image.version
+                prefs.setupStory = "Installed ${edition.name} (${edition.language}, build ${edition.build})"
                 _uiState.update {
                     it.copy(
                         setupWorking = false,
-                        setupKeptUri = esdUri,
+                        setupKeptUri = if (existingFile == null) esdUri else null,
                         setupPage = SetupPage.READY
                     )
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
                 // handled by cancelSetupWork
+            } catch (_: InterruptedException) {
+                // cancelled
             } catch (e: WindowsImage.GoneException) {
                 failSetup(app.getString(R.string.error_gone))
             } catch (e: WindowsImage.NoConnectionException) {
@@ -501,18 +740,200 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(menuOpen = open) }
     }
 
-    fun toggleSessionRunning() {
+    private fun isSystemNight(): Boolean {
+        val mode = getApplication<Application>().resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return mode == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    fun startSession(): Boolean {
         val app = getApplication<Application>()
-        if (_uiState.value.sessionRunning) {
-            SessionService.stop(app)
-            _uiState.update { it.copy(sessionRunning = false) }
-        } else {
-            if (!RuntimeEnvironment.hasNativeKernel(app)) {
-                toast("libpocketnt.so native NT kernel is not bundled in this Compose build.")
-                return
-            }
-            SessionService.start(app)
+        if (session.isRunning) {
             _uiState.update { it.copy(sessionRunning = true) }
+            return true
+        }
+        if (!RuntimeEnvironment.isInstalled(app)) {
+            toast(app.getString(R.string.apps_none))
+            openReinstallSetup()
+            return false
+        }
+        if (!RuntimeEnvironment.hasNativeKernel(app) || !RuntimeEnvironment.hasNativeBridge()) {
+            toast("Native Windows runtime (libpocketnt.so / libpntjni.so) is not bundled in this APK. Build via GitHub Actions or ./scripts/build_apk.sh.")
+            return false
+        }
+        val state = _uiState.value
+        val started = session.start(
+            settings = state.displaySettings,
+            featureStates = state.featureStates,
+            gpuDisabled = state.gpuDisabledByUser,
+            edgePx = lastEdgePx,
+            isSystemNight = isSystemNight(),
+            initialSurfaceW = surfaceW,
+            initialSurfaceH = surfaceH,
+            densityDpi = lastDensityDpi
+        )
+        if (started) {
+            _uiState.update {
+                it.copy(
+                    sessionRunning = true,
+                    sessionBooting = true,
+                    shellReady = false
+                )
+            }
+            surfaceRef?.let { surf ->
+                session.attachSurface(
+                    surface = surf,
+                    w = surfaceW,
+                    h = surfaceH,
+                    settings = state.displaySettings,
+                    densityDpi = lastDensityDpi,
+                    edgePx = lastEdgePx,
+                    isNight = isSystemNight()
+                )
+            }
+        }
+        return started
+    }
+
+    fun toggleSessionRunning() {
+        if (_uiState.value.sessionRunning) {
+            if (_uiState.value.shellReady) {
+                session.requestShutdown(restart = false)
+                toast(getApplication<Application>().getString(R.string.turn_off))
+            } else {
+                session.stop()
+                _uiState.update {
+                    it.copy(
+                        sessionRunning = false,
+                        sessionBooting = false,
+                        shellReady = false
+                    )
+                }
+            }
+        } else {
+            startSession()
+        }
+    }
+
+    fun onDesktopSurfaceChanged(surface: Surface?, width: Int, height: Int, densityDpi: Int, edgePx: Int) {
+        surfaceRef = surface
+        if (width > 0 && height > 0) {
+            surfaceW = width
+            surfaceH = height
+        }
+        if (densityDpi > 0) lastDensityDpi = densityDpi
+        lastEdgePx = edgePx.coerceAtLeast(0)
+        session.attachSurface(
+            surface = surface,
+            w = surfaceW,
+            h = surfaceH,
+            settings = _uiState.value.displaySettings,
+            densityDpi = lastDensityDpi,
+            edgePx = lastEdgePx,
+            isNight = isSystemNight()
+        )
+    }
+
+    fun sendPointerAtView(x: Float, y: Float, buttons: Int) {
+        if (session.isRunning) session.sendMouseAtView(x, y, buttons)
+    }
+
+    fun sendPointerDelta(dx: Int, dy: Int, buttons: Int) {
+        if (session.isRunning) session.sendMouseDelta(dx, dy, buttons)
+    }
+
+    fun sendWheel(delta: Int, horizontal: Boolean = false) {
+        if (session.isRunning && delta != 0) session.sendWheel(delta, horizontal)
+    }
+
+    fun sendDockClick(buttonMask: Int) {
+        if (!session.isRunning) return
+        val x = session.cursorX
+        val y = session.cursorY
+        session.sendMouseAbsolute(x, y, buttonMask)
+        viewModelScope.launch {
+            delay(40)
+            session.sendMouseAbsolute(x, y, 0)
+        }
+    }
+
+    fun sendSoftKey(vk: Int, mask: Int) {
+        if (!session.isRunning) return
+        if ((mask and 1) != 0) session.sendKey(0xA0, true)   // VK_LSHIFT
+        if ((mask and 2) != 0) session.sendKey(0xA2, true)   // VK_LCONTROL
+        if ((mask and 4) != 0) session.sendKey(0xA4, true)   // VK_LMENU
+        if ((mask and 8) != 0) session.sendKey(0x5B, true)   // VK_LWIN
+        session.sendKey(vk, true)
+        session.sendKey(vk, false)
+        if ((mask and 8) != 0) session.sendKey(0x5B, false)
+        if ((mask and 4) != 0) session.sendKey(0xA4, false)
+        if ((mask and 2) != 0) session.sendKey(0xA2, false)
+        if ((mask and 1) != 0) session.sendKey(0xA0, false)
+    }
+
+    fun sendTextCommit(text: String) {
+        if (session.isRunning && text.isNotEmpty()) session.sendText(text)
+    }
+
+    fun handleAndroidKeyEvent(event: KeyEvent): Boolean {
+        if (_uiState.value.screen != AppScreen.DESKTOP || !session.isRunning) return false
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val up = event.action == KeyEvent.ACTION_UP
+        if (!down && !up) return false
+        val vk = WindowsKeyMapper.toVirtualKey(event.keyCode)
+        if (vk <= 0) {
+            if (down && event.unicodeChar > 0) {
+                session.sendText(String(Character.toChars(event.unicodeChar)))
+                return true
+            }
+            return false
+        }
+        val ch = if (down && event.unicodeChar > 0) event.unicodeChar else 0
+        session.sendKey(vk, down, ch)
+        return true
+    }
+
+    fun syncClipboardToWindows() {
+        if (session.isRunning) session.syncClipboardFromAndroid()
+    }
+
+    fun launchWindowsApp(entry: WindowsAppEntry) {
+        _uiState.update { it.copy(screen = AppScreen.DESKTOP, menuOpen = false) }
+        val targetArg = entry.path
+        if (session.isRunning) {
+            session.launchProgram("pntshell.exe", "start", targetArg)
+            return
+        }
+        if (startSession()) {
+            viewModelScope.launch {
+                repeat(60) {
+                    if (_uiState.value.shellReady) {
+                        session.launchProgram("pntshell.exe", "start", targetArg)
+                        return@launch
+                    }
+                    delay(100)
+                }
+                if (session.isRunning) {
+                    session.launchProgram("pntshell.exe", "start", targetArg)
+                }
+            }
+        }
+    }
+
+    fun launchWindowsProgram(program: String, vararg args: String) {
+        _uiState.update { it.copy(screen = AppScreen.DESKTOP, menuOpen = false) }
+        if (session.isRunning) {
+            session.launchProgram(program, *args)
+        } else if (startSession()) {
+            viewModelScope.launch {
+                repeat(60) {
+                    if (_uiState.value.shellReady) {
+                        session.launchProgram(program, *args)
+                        return@launch
+                    }
+                    delay(100)
+                }
+                if (session.isRunning) session.launchProgram(program, *args)
+            }
         }
     }
 
@@ -648,6 +1069,7 @@ class PocketNtViewModel(application: Application) : AndroidViewModel(application
     fun saveDisplaySettings(settings: DisplaySettings) {
         prefs.saveDisplaySettings(settings)
         _uiState.update { it.copy(displaySettings = settings, activeDialog = ActiveDialog.NONE) }
+        session.updateDisplaySettings(settings, lastDensityDpi, lastEdgePx, isSystemNight())
     }
 
     fun saveFeatureStates(states: Map<String, Boolean>) {

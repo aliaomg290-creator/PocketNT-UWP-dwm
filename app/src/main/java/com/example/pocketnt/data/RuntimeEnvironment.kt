@@ -52,6 +52,17 @@ object RuntimeEnvironment {
 
     fun hasNativeSetup(ctx: Context): Boolean = setupBinary(ctx).exists()
 
+    fun hasNativeBridge(): Boolean = com.example.pocketnt.runtime.NativeBridge.isLoaded
+
+    fun rotateLogs(ctx: Context) {
+        val oldest = logFile(ctx, LOG_COUNT)
+        if (oldest.exists()) oldest.delete()
+        for (i in LOG_COUNT - 1 downTo 0) {
+            val f = logFile(ctx, i)
+            if (f.exists()) f.renameTo(logFile(ctx, i + 1))
+        }
+    }
+
     fun pageSizeBytes(): Long = Os.sysconf(OsConstants._SC_PAGESIZE)
 
     fun unfitReason(ctx: Context): String? {
