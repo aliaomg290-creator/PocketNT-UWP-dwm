@@ -152,9 +152,9 @@ NTSTATUS gpu_escape(Escape& e) {
         if (bytes != sizeof(CompositeCmd) || (bytes & 7)) return st::INVALID_PARAMETER;
         u32 head = __atomic_load_n(&g_header->head, __ATOMIC_ACQUIRE);
         const u32 tail = __atomic_load_n(&g_header->tail, __ATOMIC_ACQUIRE);
-        const u32 serial = __atomic_add_fetch(&g_header->submitted, 1, __ATOMIC_SEQ_CST);
         const u32 total = bytes + static_cast<u32>(sizeof(FlushCmd));
         if (head - tail + total > kRingSize) return st::DEVICE_BUSY;
+        const u32 serial = __atomic_add_fetch(&g_header->submitted, 1, __ATOMIC_SEQ_CST);
         u8* ring = reinterpret_cast<u8*>(g_ring_at + kHeader);
         auto emit = [&](const void* src, u32 sz) {
             const u32 pos = head & (kRingSize - 1);
