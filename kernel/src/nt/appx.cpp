@@ -326,7 +326,7 @@ std::string utf16le_to_utf8(const u8* bytes, size_t nbytes) {
     std::u16string u16;
     u16.reserve(nbytes / 2);
     for (size_t i = 0; i + 1 < nbytes; i += 2) {
-        char16_t ch = static_cast<char16_t>(bytes[i] | (u16(bytes[i + 1]) << 8));
+        char16_t ch = static_cast<char16_t>(bytes[i] | (static_cast<char16_t>(bytes[i + 1]) << 8));
         if (ch != 0) u16.push_back(ch);
     }
     return narrow(u16);
