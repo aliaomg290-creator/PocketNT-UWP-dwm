@@ -10,16 +10,20 @@ import android.view.SurfaceView
 import android.view.ViewConfiguration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,7 +49,6 @@ import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.HelpOutline
@@ -56,14 +59,12 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mouse
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.SettingsApplications
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
@@ -74,7 +75,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -87,7 +87,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -100,20 +99,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import kotlin.math.abs
-import kotlin.math.hypot
-import kotlin.math.roundToInt
 import com.example.pocketnt.R
 import com.example.pocketnt.data.PreferencesRepository
 import com.example.pocketnt.ui.ActiveDialog
 import com.example.pocketnt.ui.PocketNtUiState
 import com.example.pocketnt.ui.components.SoftKeysOverlay
+import com.example.pocketnt.ui.components.WinUiCard
+import com.example.pocketnt.ui.components.WinUiMicaBackground
+import com.example.pocketnt.ui.components.WinUiPrimaryButton
+import com.example.pocketnt.ui.components.WinUiSecondaryButton
+import com.example.pocketnt.ui.components.WinUiStatusPill
 import com.example.pocketnt.ui.theme.LocalPocketNtColors
-import com.example.pocketnt.ui.theme.StartNavy
-import com.example.pocketnt.ui.theme.StartNavyDeep
-import com.example.pocketnt.ui.theme.StartNavyTop
 import com.example.pocketnt.ui.theme.TileAwake
 import com.example.pocketnt.ui.theme.TileDisplay
 import com.example.pocketnt.ui.theme.TileExternal
@@ -122,6 +119,9 @@ import com.example.pocketnt.ui.theme.TileKeyboard
 import com.example.pocketnt.ui.theme.TileMouse
 import com.example.pocketnt.ui.theme.TilePrograms
 import com.example.pocketnt.ui.theme.TileStartApps
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 @Composable
 fun DesktopScreen(
@@ -157,7 +157,6 @@ fun DesktopScreen(
     onToast: (String) -> Unit
 ) {
     val colors = LocalPocketNtColors.current
-    val context = LocalContext.current
     val density = LocalDensity.current
     val layoutDir = LocalLayoutDirection.current
     val cutout = WindowInsets.displayCutout
@@ -188,286 +187,297 @@ fun DesktopScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                if (state.sessionRunning) Brush.verticalGradient(listOf(Color.Black, Color.Black))
-                else Brush.linearGradient(listOf(StartNavyTop, StartNavy, StartNavyDeep))
-            )
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         if (state.sessionRunning) {
-            AndroidView(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .testTag("desktop_surface_view"),
-                factory = { ctx ->
-                    val dpi = ctx.resources.displayMetrics.densityDpi
-                    val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
-                    val handler = Handler(Looper.getMainLooper())
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("desktop_surface_view"),
+                    factory = { ctx ->
+                        val dpi = ctx.resources.displayMetrics.densityDpi
+                        val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+                        val handler = Handler(Looper.getMainLooper())
 
-                    var gestureTwoFinger = false
-                    var twoFingerMoved = false
-                    var twoFingerX = 0f
-                    var twoFingerY = 0f
-                    var lastX = 0f
-                    var lastY = 0f
-                    var downX = 0f
-                    var downY = 0f
-                    var singleMoved = false
-                    var longPressed = false
-                    var longPressRunnable: Runnable? = null
+                        var gestureTwoFinger = false
+                        var twoFingerMoved = false
+                        var twoFingerX = 0f
+                        var twoFingerY = 0f
+                        var lastX = 0f
+                        var lastY = 0f
+                        var downX = 0f
+                        var downY = 0f
+                        var singleMoved = false
+                        var longPressed = false
+                        var longPressRunnable: Runnable? = null
 
-                    SurfaceView(ctx).apply {
-                        isFocusable = true
-                        isFocusableInTouchMode = true
-                        holder.addCallback(object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(holder: SurfaceHolder) {
-                                onSurfaceChanged(holder.surface, width, height, dpi, latestEdgePx)
+                        SurfaceView(ctx).apply {
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) {
+                                    onSurfaceChanged(holder.surface, width, height, dpi, latestEdgePx)
+                                }
+
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+                                    onSurfaceChanged(holder.surface, w, h, dpi, latestEdgePx)
+                                }
+
+                                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    onSurfaceChanged(null, 0, 0, dpi, latestEdgePx)
+                                }
+                            })
+
+                            setOnGenericMotionListener { _, event ->
+                                if (event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+                                    event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+                                ) {
+                                    when (event.actionMasked) {
+                                        MotionEvent.ACTION_HOVER_MOVE -> {
+                                            onPointerAtView(event.x, event.y, mapMouseButtons(event.buttonState))
+                                            return@setOnGenericMotionListener true
+                                        }
+                                        MotionEvent.ACTION_SCROLL -> {
+                                            val v = (event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120f).roundToInt()
+                                            val h = (event.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120f).roundToInt()
+                                            if (v != 0) onWheel(v, false)
+                                            if (h != 0) onWheel(h, true)
+                                            return@setOnGenericMotionListener true
+                                        }
+                                    }
+                                }
+                                false
                             }
 
-                            override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
-                                onSurfaceChanged(holder.surface, w, h, dpi, latestEdgePx)
-                            }
+                            setOnTouchListener { view, event ->
+                                if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+                                    val buttons = when (event.actionMasked) {
+                                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 0
+                                        else -> mapMouseButtons(event.buttonState)
+                                    }
+                                    onPointerAtView(event.x, event.y, buttons)
+                                    return@setOnTouchListener true
+                                }
 
-                            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                onSurfaceChanged(null, 0, 0, dpi, latestEdgePx)
-                            }
-                        })
-
-                        setOnGenericMotionListener { _, event ->
-                            if (event.isFromSource(InputDevice.SOURCE_MOUSE) ||
-                                event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
-                            ) {
+                                val trackpad = latestState.mouseMode || latestState.pointerCaptured
                                 when (event.actionMasked) {
-                                    MotionEvent.ACTION_HOVER_MOVE -> {
-                                        onPointerAtView(event.x, event.y, mapMouseButtons(event.buttonState))
-                                        return@setOnGenericMotionListener true
-                                    }
-                                    MotionEvent.ACTION_SCROLL -> {
-                                        val v = (event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120f).roundToInt()
-                                        val h = (event.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120f).roundToInt()
-                                        if (v != 0) onWheel(v, false)
-                                        if (h != 0) onWheel(h, true)
-                                        return@setOnGenericMotionListener true
-                                    }
-                                }
-                            }
-                            false
-                        }
-
-                        setOnTouchListener { view, event ->
-                            if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
-                                val buttons = when (event.actionMasked) {
-                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 0
-                                    else -> mapMouseButtons(event.buttonState)
-                                }
-                                onPointerAtView(event.x, event.y, buttons)
-                                return@setOnTouchListener true
-                            }
-
-                            val trackpad = latestState.mouseMode || latestState.pointerCaptured
-                            when (event.actionMasked) {
-                                MotionEvent.ACTION_DOWN -> {
-                                    gestureTwoFinger = false
-                                    twoFingerMoved = false
-                                    singleMoved = false
-                                    longPressed = false
-                                    downX = event.x
-                                    downY = event.y
-                                    lastX = event.x
-                                    lastY = event.y
-                                    longPressRunnable?.let { handler.removeCallbacks(it) }
-                                    val r = Runnable {
-                                        if (!singleMoved && !gestureTwoFinger) {
-                                            longPressed = true
-                                            if (trackpad) {
-                                                onDockClick(2)
-                                            } else {
-                                                onPointerAtView(downX, downY, 2)
-                                                handler.postDelayed({ onPointerAtView(downX, downY, 0) }, 40)
+                                    MotionEvent.ACTION_DOWN -> {
+                                        gestureTwoFinger = false
+                                        twoFingerMoved = false
+                                        singleMoved = false
+                                        longPressed = false
+                                        downX = event.x
+                                        downY = event.y
+                                        lastX = event.x
+                                        lastY = event.y
+                                        longPressRunnable?.let { handler.removeCallbacks(it) }
+                                        val r = Runnable {
+                                            if (!singleMoved && !gestureTwoFinger) {
+                                                longPressed = true
+                                                if (trackpad) {
+                                                    onDockClick(2)
+                                                } else {
+                                                    onPointerAtView(downX, downY, 2)
+                                                    handler.postDelayed({ onPointerAtView(downX, downY, 0) }, 40)
+                                                }
                                             }
                                         }
-                                    }
-                                    longPressRunnable = r
-                                    handler.postDelayed(r, 460L)
-                                    if (!trackpad) {
-                                        onPointerAtView(event.x, event.y, 1)
-                                    }
-                                }
-                                MotionEvent.ACTION_POINTER_DOWN -> {
-                                    longPressRunnable?.let { handler.removeCallbacks(it) }
-                                    longPressRunnable = null
-                                    if (!trackpad && !longPressed) {
-                                        onPointerAtView(lastX, lastY, 0)
-                                    }
-                                    if (event.pointerCount >= 2) {
-                                        gestureTwoFinger = true
-                                        twoFingerMoved = false
-                                        twoFingerX = (event.getX(0) + event.getX(1)) * 0.5f
-                                        twoFingerY = (event.getY(0) + event.getY(1)) * 0.5f
-                                    }
-                                }
-                                MotionEvent.ACTION_MOVE -> {
-                                    if (gestureTwoFinger && event.pointerCount >= 2) {
-                                        val mx = (event.getX(0) + event.getX(1)) * 0.5f
-                                        val my = (event.getY(0) + event.getY(1)) * 0.5f
-                                        val dx = mx - twoFingerX
-                                        val dy = my - twoFingerY
-                                        if (hypot(dx, dy) > touchSlop) twoFingerMoved = true
-                                        if (abs(dy) >= 3f) {
-                                            onWheel((dy * 1.6f).roundToInt(), false)
-                                            twoFingerY = my
+                                        longPressRunnable = r
+                                        handler.postDelayed(r, 460L)
+                                        if (!trackpad) {
+                                            onPointerAtView(event.x, event.y, 1)
                                         }
-                                        if (abs(dx) >= 3f) {
-                                            onWheel((dx * 1.6f).roundToInt(), true)
-                                            twoFingerX = mx
+                                    }
+                                    MotionEvent.ACTION_POINTER_DOWN -> {
+                                        longPressRunnable?.let { handler.removeCallbacks(it) }
+                                        longPressRunnable = null
+                                        if (!trackpad && !longPressed) {
+                                            onPointerAtView(lastX, lastY, 0)
                                         }
-                                    } else if (!gestureTwoFinger) {
-                                        if (hypot(event.x - downX, event.y - downY) > touchSlop) {
-                                            singleMoved = true
-                                            longPressRunnable?.let { handler.removeCallbacks(it) }
-                                            longPressRunnable = null
+                                        if (event.pointerCount >= 2) {
+                                            gestureTwoFinger = true
+                                            twoFingerMoved = false
+                                            twoFingerX = (event.getX(0) + event.getX(1)) * 0.5f
+                                            twoFingerY = (event.getY(0) + event.getY(1)) * 0.5f
                                         }
-                                        if (trackpad) {
-                                            val dx = (event.x - lastX).roundToInt()
-                                            val dy = (event.y - lastY).roundToInt()
-                                            if (dx != 0 || dy != 0) {
-                                                onPointerDelta(dx, dy, 0)
+                                    }
+                                    MotionEvent.ACTION_MOVE -> {
+                                        if (gestureTwoFinger && event.pointerCount >= 2) {
+                                            val mx = (event.getX(0) + event.getX(1)) * 0.5f
+                                            val my = (event.getY(0) + event.getY(1)) * 0.5f
+                                            val dx = mx - twoFingerX
+                                            val dy = my - twoFingerY
+                                            if (hypot(dx, dy) > touchSlop) twoFingerMoved = true
+                                            if (abs(dy) >= 3f) {
+                                                onWheel((dy * 1.6f).roundToInt(), false)
+                                                twoFingerY = my
+                                            }
+                                            if (abs(dx) >= 3f) {
+                                                onWheel((dx * 1.6f).roundToInt(), true)
+                                                twoFingerX = mx
+                                            }
+                                        } else if (!gestureTwoFinger) {
+                                            if (hypot(event.x - downX, event.y - downY) > touchSlop) {
+                                                singleMoved = true
+                                                longPressRunnable?.let { handler.removeCallbacks(it) }
+                                                longPressRunnable = null
+                                            }
+                                            if (trackpad) {
+                                                val dx = (event.x - lastX).roundToInt()
+                                                val dy = (event.y - lastY).roundToInt()
+                                                if (dx != 0 || dy != 0) {
+                                                    onPointerDelta(dx, dy, 0)
+                                                    lastX = event.x
+                                                    lastY = event.y
+                                                }
+                                            } else if (!longPressed) {
+                                                onPointerAtView(event.x, event.y, 1)
                                                 lastX = event.x
                                                 lastY = event.y
                                             }
-                                        } else if (!longPressed) {
-                                            onPointerAtView(event.x, event.y, 1)
-                                            lastX = event.x
-                                            lastY = event.y
                                         }
                                     }
-                                }
-                                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                    longPressRunnable?.let { handler.removeCallbacks(it) }
-                                    longPressRunnable = null
-                                    if (gestureTwoFinger) {
-                                        if (!twoFingerMoved && event.actionMasked == MotionEvent.ACTION_UP) {
-                                            if (trackpad) {
-                                                onDockClick(2)
-                                            } else {
-                                                onPointerAtView(twoFingerX, twoFingerY, 2)
-                                                handler.postDelayed({ onPointerAtView(twoFingerX, twoFingerY, 0) }, 40)
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                        longPressRunnable?.let { handler.removeCallbacks(it) }
+                                        longPressRunnable = null
+                                        if (gestureTwoFinger) {
+                                            if (!twoFingerMoved && event.actionMasked == MotionEvent.ACTION_UP) {
+                                                if (trackpad) {
+                                                    onDockClick(2)
+                                                } else {
+                                                    onPointerAtView(twoFingerX, twoFingerY, 2)
+                                                    handler.postDelayed({ onPointerAtView(twoFingerX, twoFingerY, 0) }, 40)
+                                                }
                                             }
+                                        } else if (trackpad) {
+                                            if (!singleMoved && !longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
+                                                onDockClick(1)
+                                            }
+                                        } else {
+                                            onPointerAtView(event.x, event.y, 0)
                                         }
-                                    } else if (trackpad) {
-                                        if (!singleMoved && !longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
-                                            onDockClick(1)
-                                        }
-                                    } else {
-                                        onPointerAtView(event.x, event.y, 0)
+                                        if (event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
                                     }
-                                    if (event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
                                 }
+                                true
                             }
-                            true
+                        }
+                    },
+                    update = { view ->
+                        if (view.holder.surface?.isValid == true && view.width > 0 && view.height > 0) {
+                            onSurfaceChanged(
+                                view.holder.surface,
+                                view.width,
+                                view.height,
+                                view.resources.displayMetrics.densityDpi,
+                                edgePx
+                            )
                         }
                     }
-                },
-                update = { view ->
-                    if (view.holder.surface?.isValid == true && view.width > 0 && view.height > 0) {
-                        onSurfaceChanged(
-                            view.holder.surface,
-                            view.width,
-                            view.height,
-                            view.resources.displayMetrics.densityDpi,
-                            edgePx
-                        )
-                    }
-                }
-            )
+                )
 
-            if (!state.shellReady) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .widthIn(max = 360.dp)
-                        .padding(24.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.bar.copy(alpha = 0.92f),
-                    tonalElevation = 8.dp
+                // Acrylic Windows 11 boot indicator while DWM shell initializes
+                AnimatedVisibility(
+                    visible = !state.shellReady,
+                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f),
+                    exit = fadeOut(tween(220)) + scaleOut(targetScale = 0.98f),
+                    modifier = Modifier.align(Alignment.Center)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    Surface(
+                        modifier = Modifier
+                            .widthIn(max = 360.dp)
+                            .padding(24.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.bar,
+                        border = BorderStroke(1.dp, colors.barLine)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = colors.accent,
-                            strokeWidth = 2.5.dp
-                        )
-                        Column {
-                            Text(
-                                text = "Starting Windows 11 desktop…",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.ink
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = colors.accent,
+                                strokeWidth = 2.5.dp
                             )
-                            Text(
-                                text = "Initializing DWM compositor and WinRT shell",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.faint
-                            )
+                            Column {
+                                Text(
+                                    text = "Starting Windows 11 desktop…",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.ink
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Initializing DWM compositor and WinRT shell",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.faint
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (state.keyboardButtonShown && !state.softKeyboardOpen && !state.menuOpen) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.bar.copy(alpha = 0.85f),
-                    tonalElevation = 6.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(start = 16.dp, bottom = 16.dp)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable { onToggleKeyboard() }
-                        .testTag("desktop_floating_keyboard_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Keyboard, contentDescription = stringResource(R.string.bar_keyboard), tint = colors.ink)
+                if (state.keyboardButtonShown && !state.softKeyboardOpen && !state.menuOpen) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.bar,
+                        border = BorderStroke(1.dp, colors.barLine),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(start = 16.dp, bottom = 16.dp)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { onToggleKeyboard() }
+                            .testTag("desktop_floating_keyboard_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Keyboard, contentDescription = stringResource(R.string.bar_keyboard), tint = colors.ink)
+                        }
                     }
                 }
             }
         } else {
-            // Standby / launcher workspace when Windows session is stopped
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Surface(
-                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = colors.back.copy(alpha = 0.94f),
-                    tonalElevation = 8.dp
+            // WinUI 3 / Fluent 2 Standby Launch Hub on Mica Backdrop
+            WinUiMicaBackground(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    WinUiCard(
+                        modifier = Modifier.widthIn(max = 560.dp),
+                        cornerRadius = 14.dp,
+                        padding = PaddingValues(24.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_start_panes),
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.accent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.30f)),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_start_panes),
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stringResource(R.string.app_name),
@@ -475,95 +485,111 @@ fun DesktopScreen(
                                     color = colors.ink
                                 )
                                 Text(
-                                    text = stringResource(R.string.about_build, stringResource(R.string.about_version, state.versionName), state.versionCode),
+                                    text = stringResource(
+                                        R.string.about_build,
+                                        stringResource(R.string.about_version, state.versionName),
+                                        state.versionCode
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.faint
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = colors.card
-                            ) {
-                                Text(
-                                    text = "Standby",
-                                    color = colors.faint,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
+                            WinUiStatusPill(
+                                label = if (state.isWindowsInstalled) "Ready" else "Setup",
+                                dotColor = if (state.isWindowsInstalled) colors.success else colors.warning,
+                                containerColor = if (state.isWindowsInstalled) colors.successContainer else colors.warning.copy(alpha = 0.14f),
+                                textColor = if (state.isWindowsInstalled) colors.success else colors.warning
+                            )
                         }
 
+                        Spacer(Modifier.height(18.dp))
                         HorizontalDivider(color = colors.barRule)
+                        Spacer(Modifier.height(16.dp))
 
-                        StatusMetricRow("Windows 11", if (state.isWindowsInstalled) "${state.selectedImage.version} · ${state.selectedImage.name}" else "Not installed yet")
-                        StatusMetricRow(
-                            "Native NT kernel",
-                            if (state.hasNativeKernel && state.hasNativeBridge) "libpocketnt.so + JNI ready"
-                            else "Requires NDK build (.so)"
-                        )
-                        StatusMetricRow("Graphics", if (state.gpuDisabledByUser) "Software (WARP)" else state.gpuStatus.name)
-                        StatusMetricRow(
-                            "Display",
-                            if (state.displaySettings.scalePercent == 0) "Auto scale"
-                            else "${state.displaySettings.scalePercent}% scale"
-                        )
-
-                        if (!state.hasNativeKernel || !state.hasNativeBridge) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.warning.copy(alpha = 0.12f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Build the full APK with Android NDK (via GitHub Actions workflow or ./scripts/build_apk.sh) to bundle libpocketnt.so, libpntsetup.so, libpntjni.so, and Windows PE drivers.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.warning,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(4.dp))
+                        // 2×2 Fluent system telemetry cards
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Button(
+                            WinUiMetricTile(
+                                title = "Windows 11",
+                                value = if (state.isWindowsInstalled) "${state.selectedImage.version} · ${state.selectedImage.name}" else "Not installed",
+                                ok = state.isWindowsInstalled,
+                                modifier = Modifier.weight(1f)
+                            )
+                            WinUiMetricTile(
+                                title = "NT Kernel",
+                                value = if (state.hasNativeKernel && state.hasNativeBridge) "Ready (.so)" else "NDK build needed",
+                                ok = state.hasNativeKernel && state.hasNativeBridge,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            WinUiMetricTile(
+                                title = "Graphics",
+                                value = if (state.gpuDisabledByUser) "WARP (CPU)" else state.gpuStatus.name,
+                                ok = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            WinUiMetricTile(
+                                title = "Display Scale",
+                                value = if (state.displaySettings.scalePercent == 0) "Auto DPI" else "${state.displaySettings.scalePercent}%",
+                                ok = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (!state.hasNativeKernel || !state.hasNativeBridge) {
+                            Spacer(Modifier.height(14.dp))
+                            WinUiCard(warning = true, cornerRadius = 8.dp, padding = PaddingValues(12.dp)) {
+                                Text(
+                                    text = "Build the full APK with Android NDK (via GitHub Actions workflow or ./scripts/build_apk.sh) to bundle libpocketnt.so, libpntsetup.so, libpntjni.so, and Windows PE drivers.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.warning
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(20.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            WinUiPrimaryButton(
                                 onClick = onToggleSession,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.accent,
-                                    contentColor = colors.onAccent
-                                ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 48.dp)
                                     .testTag("desktop_power_button")
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Text("Start Windows")
                             }
-                            OutlinedButton(
+                            WinUiSecondaryButton(
                                 onClick = { onToggleMenu(true) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("desktop_open_menu_button")
+                                modifier = Modifier.testTag("desktop_open_menu_button")
                             ) {
-                                Icon(Icons.Default.Menu, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Default.Menu, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Text("Menu")
                             }
                         }
 
                         if (!state.isWindowsInstalled) {
+                            Spacer(Modifier.height(8.dp))
                             TextButton(
                                 onClick = onOpenReinstall,
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .align(Alignment.End)
                                     .testTag("desktop_open_setup_button")
                             ) {
-                                Text("Open Windows setup wizard")
+                                Text("Open Windows setup wizard", color = colors.accent)
                             }
                         }
                     }
@@ -571,12 +597,12 @@ fun DesktopScreen(
             }
         }
 
-        // Floating grip handle on the right edge
+        // Translucent WinUI floating grip handle on right edge
         if (!state.menuOpen) {
             Surface(
-                shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
-                color = colors.bar.copy(alpha = if (state.sessionRunning) 0.45f else 0.92f),
-                tonalElevation = 4.dp,
+                shape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp),
+                color = colors.bar.copy(alpha = if (state.sessionRunning) 0.55f else 0.92f),
+                border = BorderStroke(1.dp, colors.barLine),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .size(width = 48.dp, height = 64.dp)
@@ -589,39 +615,42 @@ fun DesktopScreen(
             }
         }
 
-        // Floating Mouse Dock overlay
+        // WinUI Floating Mouse Dock overlay
         AnimatedVisibility(
             visible = state.mouseDockOpen,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.95f),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.96f),
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(start = 16.dp, bottom = 68.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colors.bar.copy(alpha = 0.95f),
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .border(1.dp, colors.barLine, RoundedCornerShape(16.dp))
-                    .width(260.dp)
+                shape = RoundedCornerShape(12.dp),
+                color = colors.bar,
+                border = BorderStroke(1.dp, colors.barLine),
+                modifier = Modifier.width(268.dp)
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.mouse_dock), fontWeight = FontWeight.SemiBold, color = colors.ink, modifier = Modifier.weight(1f))
+                        Text(
+                            stringResource(R.string.mouse_dock),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.ink,
+                            modifier = Modifier.weight(1f)
+                        )
                         IconButton(onClick = onToggleMouseDock) {
                             Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close), tint = colors.faint)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
+                        WinUiSecondaryButton(
                             onClick = { onDockClick(1) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            modifier = Modifier.weight(1f)
                         ) { Text(stringResource(R.string.mouse_left)) }
-                        OutlinedButton(
+                        WinUiSecondaryButton(
                             onClick = { onDockClick(2) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            modifier = Modifier.weight(1f)
                         ) { Text(stringResource(R.string.mouse_right)) }
                     }
                     Text(
@@ -638,7 +667,7 @@ fun DesktopScreen(
             }
         }
 
-        // Offline Oh My Term WebView Keyboard Overlay
+        // Offline SoftKeys Keyboard Overlay
         if (state.softKeyboardOpen) {
             SoftKeysOverlay(
                 prefs = prefs,
@@ -648,34 +677,34 @@ fun DesktopScreen(
             )
         }
 
-        // Scrim when menu open
+        // Scrim when control panel open
         AnimatedVisibility(
             visible = state.menuOpen,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.40f))
                     .clickable { onToggleMenu(false) }
             )
         }
 
-        // Slide-out Control Bar
+        // Slide-out Windows 11 Quick Settings / Control Center Panel (Acrylic style)
         AnimatedVisibility(
             visible = state.menuOpen,
-            enter = slideInHorizontally(initialOffsetX = { it }),
-            exit = slideOutHorizontally(targetOffsetX = { it }),
+            enter = slideInHorizontally(animationSpec = tween(220), initialOffsetX = { it }),
+            exit = slideOutHorizontally(animationSpec = tween(180), targetOffsetX = { it }),
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .widthIn(max = 360.dp)
-                    .fillMaxWidth(0.88f),
+                    .widthIn(max = 368.dp)
+                    .fillMaxWidth(0.90f),
                 color = colors.bar,
-                tonalElevation = 10.dp
+                border = BorderStroke(1.dp, colors.barLine)
             ) {
                 Column(
                     modifier = Modifier
@@ -686,12 +715,18 @@ fun DesktopScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_start_panes),
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp).padding(start = 2.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Text(
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
                             color = colors.ink,
-                            modifier = Modifier.weight(1f).padding(start = 6.dp)
+                            modifier = Modifier.weight(1f)
                         )
                         IconButton(
                             onClick = { onToggleMenu(false) },
@@ -701,10 +736,10 @@ fun DesktopScreen(
                         }
                     }
 
-                    // Update banner card
+                    // Update banner
                     if (state.latestKnownVersion != null) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = colors.accent,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -719,7 +754,7 @@ fun DesktopScreen(
                                 Text(
                                     text = stringResource(R.string.update_title, state.latestKnownVersion),
                                     color = colors.onAccent,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -728,15 +763,21 @@ fun DesktopScreen(
                     // Star card
                     if (state.showStarCard) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = colors.starCard,
+                            border = BorderStroke(1.dp, colors.cardBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.Star, contentDescription = null, tint = colors.star)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(stringResource(R.string.star_title), fontWeight = FontWeight.Bold, color = colors.ink, modifier = Modifier.weight(1f))
+                                    Text(
+                                        stringResource(R.string.star_title),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.ink,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     IconButton(onClick = onCloseStarCard) {
                                         Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close), tint = colors.faint)
                                     }
@@ -745,13 +786,15 @@ fun DesktopScreen(
                                 Spacer(Modifier.height(8.dp))
                                 Button(
                                     onClick = onGiveStar,
+                                    shape = RoundedCornerShape(6.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = colors.star, contentColor = colors.starInk),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 ) {
-                                    Text(stringResource(R.string.star_give), fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.star_give), fontWeight = FontWeight.SemiBold)
                                 }
                                 TextButton(
                                     onClick = onMarkStarGiven,
+                                    shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 ) {
                                     Text(stringResource(R.string.star_given), color = colors.ink)
@@ -760,117 +803,153 @@ fun DesktopScreen(
                         }
                     }
 
-                    // Colored Quick Action Tiles (2 per row)
+                    // Windows 11 Quick Settings Style 2-column Fluent Tiles
                     TileRow(
-                        left = TileData(stringResource(R.string.bar_programs), Icons.Default.Download, TilePrograms, "menu_programs_tile") {
-                            onOpenDialog(ActiveDialog.PROGRAMS)
-                        },
-                        right = TileData(stringResource(R.string.bar_keyboard), Icons.Default.Keyboard, TileKeyboard, "menu_keyboard_tile") {
-                            onToggleKeyboard()
-                        }
-                    )
-                    TileRow(
-                        left = TileData(stringResource(R.string.bar_mouse), Icons.Default.Mouse, TileMouse, "menu_mouse_tile") {
-                            onToggleMouseMode()
-                        },
-                        right = TileData(stringResource(R.string.bar_display), Icons.Default.DisplaySettings, TileDisplay, "menu_display_tile") {
-                            onOpenDialog(ActiveDialog.DISPLAY_SETTINGS)
-                        }
+                        left = TileData(
+                            label = stringResource(R.string.bar_programs),
+                            icon = Icons.Default.Download,
+                            tint = TilePrograms,
+                            active = false,
+                            tag = "menu_programs_tile"
+                        ) { onOpenDialog(ActiveDialog.PROGRAMS) },
+                        right = TileData(
+                            label = stringResource(R.string.bar_keyboard),
+                            icon = Icons.Default.Keyboard,
+                            tint = TileKeyboard,
+                            active = state.softKeyboardOpen,
+                            tag = "menu_keyboard_tile"
+                        ) { onToggleKeyboard() }
                     )
                     TileRow(
                         left = TileData(
-                            stringResource(if (state.externalDisplayActive) R.string.bar_external_phone else R.string.bar_external),
-                            Icons.Default.ScreenShare,
-                            TileExternal,
-                            "menu_external_tile"
-                        ) { onToggleExternal() },
-                        right = TileData(stringResource(R.string.bar_awake), Icons.Default.BrightnessHigh, TileAwake, "menu_awake_tile") {
-                            onToggleAwake()
-                        }
+                            label = stringResource(R.string.bar_mouse),
+                            icon = Icons.Default.Mouse,
+                            tint = TileMouse,
+                            active = state.mouseMode,
+                            tag = "menu_mouse_tile"
+                        ) { onToggleMouseMode() },
+                        right = TileData(
+                            label = stringResource(R.string.bar_display),
+                            icon = Icons.Default.DisplaySettings,
+                            tint = TileDisplay,
+                            active = false,
+                            tag = "menu_display_tile"
+                        ) { onOpenDialog(ActiveDialog.DISPLAY_SETTINGS) }
                     )
                     TileRow(
-                        left = TileData(stringResource(R.string.apps_title), Icons.Default.Apps, TileStartApps, "menu_start_tile") {
-                            onOpenApps()
-                        },
-                        right = TileData(stringResource(R.string.help), Icons.Default.HelpOutline, TileHelp, "menu_help_tile") {
-                            onOpenDialog(ActiveDialog.HELP)
-                        }
+                        left = TileData(
+                            label = stringResource(if (state.externalDisplayActive) R.string.bar_external_phone else R.string.bar_external),
+                            icon = Icons.Default.ScreenShare,
+                            tint = TileExternal,
+                            active = state.externalDisplayActive,
+                            tag = "menu_external_tile"
+                        ) { onToggleExternal() },
+                        right = TileData(
+                            label = stringResource(R.string.bar_awake),
+                            icon = Icons.Default.BrightnessHigh,
+                            tint = TileAwake,
+                            active = state.keepScreenOn,
+                            tag = "menu_awake_tile"
+                        ) { onToggleAwake() }
+                    )
+                    TileRow(
+                        left = TileData(
+                            label = stringResource(R.string.apps_title),
+                            icon = Icons.Default.Apps,
+                            tint = TileStartApps,
+                            active = false,
+                            tag = "menu_start_tile"
+                        ) { onOpenApps() },
+                        right = TileData(
+                            label = stringResource(R.string.help),
+                            icon = Icons.Default.HelpOutline,
+                            tint = TileHelp,
+                            active = false,
+                            tag = "menu_help_tile"
+                        ) { onOpenDialog(ActiveDialog.HELP) }
                     )
 
                     HorizontalDivider(color = colors.barRule, modifier = Modifier.padding(vertical = 4.dp))
 
-                    // Secondary actions & switches
-                    MenuSwitchRow(
-                        label = stringResource(R.string.keyboard_button),
-                        checked = state.keyboardButtonShown,
-                        onToggle = { onToggleKeyboardButton() }
-                    )
-                    MenuSwitchRow(
-                        label = stringResource(R.string.keyboard_back),
-                        checked = state.backOpensKeyboard,
-                        onToggle = { onToggleBackKeyboard() }
-                    )
-                    MenuActionRow(Icons.Default.Mouse, stringResource(R.string.mouse_dock)) {
-                        onToggleMenu(false)
-                        onToggleMouseDock()
+                    // Grouped Fluent settings list
+                    WinUiCard(cornerRadius = 10.dp, padding = PaddingValues(vertical = 4.dp, horizontal = 6.dp)) {
+                        MenuSwitchRow(
+                            label = stringResource(R.string.keyboard_button),
+                            checked = state.keyboardButtonShown,
+                            onToggle = { onToggleKeyboardButton() }
+                        )
+                        MenuSwitchRow(
+                            label = stringResource(R.string.keyboard_back),
+                            checked = state.backOpensKeyboard,
+                            onToggle = { onToggleBackKeyboard() }
+                        )
+                        MenuActionRow(Icons.Default.Mouse, stringResource(R.string.mouse_dock)) {
+                            onToggleMenu(false)
+                            onToggleMouseDock()
+                        }
+                        MenuActionRow(Icons.Default.Tune, stringResource(R.string.bar_capture)) {
+                            onToggleMouseCapture()
+                        }
+                        MenuActionRow(Icons.Default.Home, stringResource(R.string.bar_start_home)) {
+                            onPinStartShortcut()
+                        }
+                        MenuSwitchRow(
+                            label = stringResource(R.string.bar_start_listed),
+                            checked = state.startIconListed,
+                            onToggle = { onToggleStartListed() }
+                        )
                     }
-                    MenuActionRow(Icons.Default.Tune, stringResource(R.string.bar_capture)) {
-                        onToggleMouseCapture()
-                    }
-                    MenuActionRow(Icons.Default.Home, stringResource(R.string.bar_start_home)) {
-                        onPinStartShortcut()
-                    }
-                    MenuSwitchRow(
-                        label = stringResource(R.string.bar_start_listed),
-                        checked = state.startIconListed,
-                        onToggle = { onToggleStartListed() }
-                    )
-                    MenuActionRow(Icons.Default.SettingsApplications, stringResource(R.string.bar_features)) {
-                        onOpenDialog(ActiveDialog.FEATURES)
-                    }
-                    if (state.is32BitMissing || !state.isWindowsInstalled) {
-                        MenuActionRow(Icons.Default.Memory, stringResource(R.string.bar_32)) {
-                            onOpenDialog(ActiveDialog.PROGRAMS_32)
+
+                    WinUiCard(cornerRadius = 10.dp, padding = PaddingValues(vertical = 4.dp, horizontal = 6.dp)) {
+                        MenuActionRow(Icons.Default.SettingsApplications, stringResource(R.string.bar_features)) {
+                            onOpenDialog(ActiveDialog.FEATURES)
+                        }
+                        if (state.is32BitMissing || !state.isWindowsInstalled) {
+                            MenuActionRow(Icons.Default.Memory, stringResource(R.string.bar_32)) {
+                                onOpenDialog(ActiveDialog.PROGRAMS_32)
+                            }
+                        }
+                        if (state.usbDrives.isNotEmpty()) {
+                            MenuActionRow(Icons.Default.Usb, stringResource(R.string.bar_usb_optical)) {
+                                onOpenDialog(ActiveDialog.USB_OPTICAL)
+                            }
+                        }
+                        MenuActionRow(Icons.Default.Language, stringResource(R.string.language_app)) {
+                            onOpenDialog(ActiveDialog.APP_LANGUAGE)
+                        }
+                        MenuActionRow(Icons.Default.CleaningServices, stringResource(R.string.bar_clean)) {
+                            onOpenDialog(ActiveDialog.CLEANUP)
+                        }
+                        MenuActionRow(Icons.Default.BugReport, stringResource(R.string.bar_log)) {
+                            onOpenDialog(ActiveDialog.LOG)
+                        }
+                        MenuActionRow(Icons.Default.Refresh, stringResource(R.string.bar_again)) {
+                            onOpenReinstall()
+                        }
+                        MenuActionRow(Icons.Default.SystemUpdate, stringResource(R.string.about_updates)) {
+                            onOpenDialog(ActiveDialog.UPDATE)
+                        }
+                        MenuActionRow(
+                            icon = Icons.Default.Info,
+                            label = "${stringResource(R.string.about)} · ${stringResource(R.string.about_version, state.versionName)}"
+                        ) {
+                            onOpenDialog(ActiveDialog.ABOUT)
+                        }
+                        if (state.showStarLine) {
+                            MenuActionRow(Icons.Default.Star, stringResource(R.string.star_give)) {
+                                onGiveStar()
+                            }
                         }
                     }
-                    if (state.usbDrives.isNotEmpty()) {
-                        MenuActionRow(Icons.Default.Usb, stringResource(R.string.bar_usb_optical)) {
-                            onOpenDialog(ActiveDialog.USB_OPTICAL)
+
+                    WinUiCard(cornerRadius = 10.dp, padding = PaddingValues(vertical = 4.dp, horizontal = 6.dp)) {
+                        MenuActionRow(
+                            icon = if (state.sessionRunning) Icons.Default.PowerSettingsNew else Icons.Default.PlayArrow,
+                            label = if (state.sessionRunning) stringResource(R.string.turn_off) else "Start Windows"
+                        ) {
+                            onToggleMenu(false)
+                            onToggleSession()
                         }
-                    }
-                    MenuActionRow(Icons.Default.Language, stringResource(R.string.language_app)) {
-                        onOpenDialog(ActiveDialog.APP_LANGUAGE)
-                    }
-                    MenuActionRow(Icons.Default.CleaningServices, stringResource(R.string.bar_clean)) {
-                        onOpenDialog(ActiveDialog.CLEANUP)
-                    }
-                    MenuActionRow(Icons.Default.BugReport, stringResource(R.string.bar_log)) {
-                        onOpenDialog(ActiveDialog.LOG)
-                    }
-                    MenuActionRow(Icons.Default.Refresh, stringResource(R.string.bar_again)) {
-                        onOpenReinstall()
-                    }
-                    MenuActionRow(Icons.Default.SystemUpdate, stringResource(R.string.about_updates)) {
-                        onOpenDialog(ActiveDialog.UPDATE)
-                    }
-                    MenuActionRow(
-                        icon = Icons.Default.Info,
-                        label = "${stringResource(R.string.about)} · ${stringResource(R.string.about_version, state.versionName)}"
-                    ) {
-                        onOpenDialog(ActiveDialog.ABOUT)
-                    }
-                    if (state.showStarLine) {
-                        MenuActionRow(Icons.Default.Star, stringResource(R.string.star_give)) {
-                            onGiveStar()
-                        }
-                    }
-                    HorizontalDivider(color = colors.barRule, modifier = Modifier.padding(vertical = 4.dp))
-                    MenuActionRow(
-                        icon = if (state.sessionRunning) Icons.Default.PowerSettingsNew else Icons.Default.PlayArrow,
-                        label = if (state.sessionRunning) stringResource(R.string.turn_off) else "Start Windows"
-                    ) {
-                        onToggleMenu(false)
-                        onToggleSession()
                     }
                 }
             }
@@ -889,7 +968,8 @@ private fun mapMouseButtons(buttonState: Int): Int {
 private data class TileData(
     val label: String,
     val icon: ImageVector,
-    val color: Color,
+    val tint: Color,
+    val active: Boolean,
     val tag: String,
     val onClick: () -> Unit
 )
@@ -904,27 +984,34 @@ private fun TileRow(left: TileData, right: TileData) {
 
 @Composable
 private fun QuickTile(data: TileData, modifier: Modifier = Modifier) {
+    val colors = LocalPocketNtColors.current
+    val bgColor = if (data.active) colors.accent else colors.barTile
+    val contentColor = if (data.active) colors.onAccent else colors.ink
+    val iconColor = if (data.active) colors.onAccent else data.tint
+    val borderColor = if (data.active) colors.accent else colors.cardBorder
+
     Surface(
         modifier = modifier
             .heightIn(min = 72.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = data.onClick)
             .testTag(data.tag),
-        shape = RoundedCornerShape(12.dp),
-        color = data.color
+        shape = RoundedCornerShape(8.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(data.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(data.icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(21.dp))
             Spacer(Modifier.height(6.dp))
             Text(
                 text = data.label,
-                color = Color.White,
+                color = contentColor,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (data.active) FontWeight.SemiBold else FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -944,12 +1031,12 @@ private fun MenuActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = colors.ink, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = colors.faint, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(12.dp))
         Text(label, color = colors.ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
@@ -966,9 +1053,9 @@ private fun MenuSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onToggle)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = colors.ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -977,20 +1064,49 @@ private fun MenuSwitchRow(
 }
 
 @Composable
-private fun StatusMetricRow(label: String, value: String) {
+private fun WinUiMetricTile(
+    title: String,
+    value: String,
+    ok: Boolean,
+    modifier: Modifier = Modifier
+) {
     val colors = LocalPocketNtColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = colors.cardElevated.copy(alpha = if (colors.isDark) 0.7f else 0.9f),
+        border = BorderStroke(1.dp, colors.cardBorder)
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.faint)
-        Spacer(Modifier.width(12.dp))
-        Text(
-            value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            color = colors.ink,
-            textAlign = TextAlign.End
-        )
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (ok) colors.success else colors.warning)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

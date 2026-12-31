@@ -5,9 +5,11 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "../boot.hpp"
 #include "../log.hpp"
 #include "../syscall.hpp"
 #include "dcomp.hpp"
+#include "draw.hpp"
 #include "dwm_compositor.hpp"
 #include "internal.hpp"
 #include "win32k.hpp"

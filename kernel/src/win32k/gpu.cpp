@@ -11,7 +11,9 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <ctime>
 #include <mutex>
 #include <vector>
@@ -144,7 +146,7 @@ NTSTATUS gpu_escape(Escape& e) {
     }
     case Escape::Composite: {
         std::lock_guard lk(g_mu);
-        if (!e.p || g_header->lost) return st::UNSUCCESSFUL;
+        if (!e.p || !g_header || g_header->lost) return st::UNSUCCESSFUL;
         const auto* cmd = reinterpret_cast<const CompositeCmd*>(e.p);
         const u32 bytes = cmd->size;
         if (bytes != sizeof(CompositeCmd) || (bytes & 7)) return st::INVALID_PARAMETER;

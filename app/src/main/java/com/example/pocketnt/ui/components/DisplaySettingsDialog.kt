@@ -66,7 +66,11 @@ fun DisplaySettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.bar_display)) },
+        containerColor = colors.cardElevated,
+        titleContentColor = colors.ink,
+        textContentColor = colors.ink,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+        title = { Text(stringResource(R.string.bar_display), fontWeight = FontWeight.SemiBold) },
         text = {
             Column(
                 modifier = Modifier

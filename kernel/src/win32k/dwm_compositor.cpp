@@ -316,29 +316,46 @@ u32 dwm_text_color(const Window* w) {
     return to_pixel(w->text_color);
 }
 
+static Rect taskbar_anchor_rect(const Rect& screen) {
+    const i32 cx = screen.width() / 2;
+    const i32 aw = std::clamp(dp(120), 48, std::max(48, screen.width() / 3));
+    const i32 ah = std::clamp(dp(24), 12, std::max(12, screen.height() / 16));
+    return Rect{cx - aw / 2, std::max(0, screen.bottom - dp(44)), cx + aw / 2, std::max(ah, screen.bottom - dp(44) + ah)};
+}
+
+static Rect sanitize_anim_rect(const Rect& r, const Rect& screen) {
+    if (r.empty() || intersect(r, screen).empty()) return taskbar_anchor_rect(screen);
+    return r;
+}
+
 void dwm_start_animation(Window* w, u8 kind, const Rect& from, u32 duration_ms) {
-    if (!w || w->transitions_disabled || !dwm_enabled() || from.empty()) return;
+    if (!w || w->transitions_disabled || !dwm_enabled()) return;
+    const Rect screen{0, 0, std::max(1, screen_w()), std::max(1, screen_h())};
+    const Rect safe_from = sanitize_anim_rect(from, screen);
+    const Rect safe_to = sanitize_anim_rect(w->rect(), screen);
     w->anim_kind = kind;
-    w->anim_from = from;
+    w->anim_from = safe_from;
     w->anim_start_ms = now_ms();
     w->anim_duration_ms = std::max<u32>(32, duration_ms);
-    damage(unite(from, shadow_bounds(w->rect())));
+    damage(intersect(unite(shadow_bounds(safe_from), shadow_bounds(safe_to)), screen));
     display().ev.notify_all();
 }
 
 bool dwm_advance_animations(u64 now, u64& out_next_tick_ms) {
     bool active = false;
     if (!session_has(SLOT_WINDOWS)) return false;
+    const Rect screen{0, 0, std::max(1, screen_w()), std::max(1, screen_h())};
     for (Window* w = desktop()->first_child(); w; w = w->next()) {
         if (w->anim_kind == kDwmAnimNone) continue;
+        const Rect safe_to = sanitize_anim_rect(w->rect(), screen);
+        const Rect covered = intersect(unite(shadow_bounds(w->anim_from), shadow_bounds(safe_to)), screen);
         if (now >= w->anim_start_ms + w->anim_duration_ms) {
-            Rect covered = unite(w->anim_from, shadow_bounds(w->rect()));
             w->anim_kind = kDwmAnimNone;
             w->anim_from = Rect{};
-            damage(covered);
+            if (!covered.empty()) damage(covered);
         } else {
             active = true;
-            damage(unite(w->anim_from, shadow_bounds(w->rect())));
+            if (!covered.empty()) damage(covered);
         }
     }
     if (active) out_next_tick_ms = now + 8;
@@ -350,20 +367,26 @@ bool dwm_window_visual_rect(const Window* w, u64 now, Rect& out_rect, u8& out_al
     const float raw = float(now > w->anim_start_ms ? now - w->anim_start_ms : 0) / float(std::max<u32>(1, w->anim_duration_ms));
     if (raw >= 1.f) return false;
     const float t = ease_out_cubic(raw);
-    const Rect target = w->rect();
+    const Rect screen{0, 0, std::max(1, screen_w()), std::max(1, screen_h())};
+    const Rect from = sanitize_anim_rect(w->anim_from, screen);
+    const Rect target = sanitize_anim_rect(w->rect(), screen);
     if (target.empty()) return false;
     if (w->anim_kind == kDwmAnimOpen) {
-        out_rect = lerp_rect(w->anim_from, target, t);
+        out_rect = lerp_rect(from, target, t);
         out_alpha = static_cast<u8>(std::clamp<i32>(i32(std::lround(255.f * t)), 32, 255));
         return true;
     }
     if (w->anim_kind == kDwmAnimRestore) {
-        out_rect = lerp_rect(w->anim_from, target, t);
+        out_rect = lerp_rect(from, target, t);
         out_alpha = static_cast<u8>(std::clamp<i32>(i32(std::lround(96.f + 159.f * t)), 96, 255));
         return true;
     }
     if (w->anim_kind == kDwmAnimMinimize || w->anim_kind == kDwmAnimClose) {
-        out_rect = lerp_rect(w->anim_from, target, t);
+        const Rect sink = (w->anim_kind == kDwmAnimClose)
+                              ? Rect{from.left + dp(14), from.top + dp(14), std::max(from.left + dp(15), from.right - dp(14)),
+                                     std::max(from.top + dp(15), from.bottom - dp(14))}
+                              : taskbar_anchor_rect(screen);
+        out_rect = lerp_rect(from, sink, t);
         out_alpha = static_cast<u8>(std::clamp<i32>(i32(std::lround(255.f * (1.f - t))), 0, 255));
         return true;
     }

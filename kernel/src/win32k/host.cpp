@@ -537,9 +537,10 @@ void compose(const Rect& dirty) {
     const u64 now = now_ms();
     if (ready()) {
         for (Window* w = desktop()->first_child(); w && !left.empty(); w = w->next()) {
-            if (!w->visible() || !w->surf || w->destroying || w->cloaked || view_of(w) != g_to.view) continue;
+            const bool is_exit_anim = (w->anim_kind == kDwmAnimMinimize || w->anim_kind == kDwmAnimClose) && !g_to.view;
+            if ((!w->visible() && !is_exit_anim) || !w->surf || w->destroying || w->cloaked || view_of(w) != g_to.view) continue;
             if (w->layered && !(w->layered & 8)) continue;  // not told how to look yet
-            if (awaits_picture(w)) continue;
+            if (!is_exit_anim && awaits_picture(w)) continue;
             Rect anim_r{};
             u8 anim_a = 255;
             if (!g_to.view && dwm_window_visual_rect(w, now, anim_r, anim_a)) {
@@ -547,6 +548,7 @@ void compose(const Rect& dirty) {
                 if (!area.empty()) later.push_back({w, std::move(area), {}, anim_r, anim_a, true});
                 continue;
             }
+            if (is_exit_anim && !w->visible()) continue;
             if (Rect b = visible_frame(w); !b.empty()) {
                 Rects area = intersect_with(left, shadow_bounds(b));
                 if (area.empty()) continue;
